@@ -3,6 +3,7 @@
 #include "datatypes.h"
 #include "kiwi.h"
 #include "rx.h"
+#include "rx_noise.h"
 
 #define LMSLEN    121
 #define LMSLEN_M1 (LMSLEN - 1)

@@ -383,6 +383,13 @@ if(NATIVE_HARNESS)
     target_link_libraries(test_nr_spectral PRIVATE libfftw3f.a m)
     add_test(NAME nr_spectral COMMAND test_nr_spectral)
 
+    add_executable(test_rx_dsp tests/test_rx_dsp.cpp
+        "${UPSTREAM_DIR}/rx/CuteSDR/fir.cpp"
+        "${UPSTREAM_DIR}/rx/CuteSDR/iir.cpp"
+        "${UPSTREAM_DIR}/rx/kiwi/lms.cpp")
+    target_include_directories(test_rx_dsp PRIVATE ${KIWI_INCLUDE_DIRS} ${FFTW3_INCLUDE_DIRS})
+    add_test(NAME rx_dsp COMMAND test_rx_dsp)
+
     add_executable(test_wspr_codec
         tests/test_wspr_codec.cpp
         extensions/wspr/wspr_message.cpp

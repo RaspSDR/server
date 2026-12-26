@@ -224,6 +224,34 @@ file(GLOB_RECURSE KIWI_SRCS
     "${UPSTREAM_DIR}/pkgs/mqtt-c/*.c"
 )
 
+# The recursive rx glob would compile every vendored CMSIS file. Name the
+# kernels the server actually calls so unused kernels cost nothing and the DSP
+# dependency surface stays reviewable.
+list(FILTER KIWI_SRCS EXCLUDE REGEX "/rx/CMSIS/")
+set(CMSIS_SRCS
+    # zynq/peri.cpp ADC clock PID
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_pid_init_f32.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_pid_reset_f32.cpp"
+
+    # rx/Teensy/NB_Wild.cpp LPC noise blanker, rx/wdsp/ANR.cpp automatic notch
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_add_f32.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_dot_prod_f32.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_fir_f32.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_fir_init_f32.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_mult_f32.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_negate_f32.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_power_f32.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_var_f32.cpp"
+
+    # rx/Teensy/NR_spectral.cpp spectral denoise FFT
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_bitreversal2.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_cfft_f32.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_cfft_radix8_f32.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_common_tables.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_const_structs.cpp"
+)
+list(APPEND KIWI_SRCS ${CMSIS_SRCS})
+
 set(SUPER_NR_SOURCES
     "${UPSTREAM_DIR}/rx/super_nr/super_nr.c"
     "${UPSTREAM_DIR}/rx/super_nr/audio.cpp"

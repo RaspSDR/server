@@ -7,7 +7,6 @@ set(UPSTREAM_DIR ${CMAKE_SOURCE_DIR})
 
 find_program(MINIFY_COMMAND NAMES minify)
 
-option(ZYNQ "Build for Zynq7000 serial based WebSDR" ON)
 option(ENABLE_ACARS "Enable VHF ACARS decoder" ON)
 option(ENABLE_HDFL "Enable HFDL" ON)
 option(NATIVE_HARNESS "Build a native fake-hardware browser test harness" OFF)
@@ -234,13 +233,9 @@ set_source_files_properties(${SUPER_NR_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off"
 )
 
-add_executable(websdr.bin ${KIWI_SRCS} ${EXT_SRCS}
-    "${UPSTREAM_DIR}/rx/super_nr/super_nr.c"
-    ${CMAKE_BINARY_DIR}/edata_always.cpp ${CMAKE_BINARY_DIR}/edata_always2.cpp ${CMAKE_BINARY_DIR}/edata_embed.cpp
-)
-#add_dependencies(websdr.bin kiwi_gen_h)
-
-target_include_directories(websdr.bin PUBLIC
+# Headers are found by basename, so this list is shared by every first-party
+# target instead of being repeated for each one.
+set(KIWI_INCLUDE_DIRS
     "."
     ${PLATFORM_INC}
     "gps"
@@ -250,7 +245,6 @@ target_include_directories(websdr.bin PUBLIC
     "${UPSTREAM_DIR}/init"
     "${UPSTREAM_DIR}/rx"
     "${UPSTREAM_DIR}/web"
-    "${UPSTREAM_DIR}/dev"
     "${UPSTREAM_DIR}/rx/CuteSDR"
     "${UPSTREAM_DIR}/rx/csdr"
     "${UPSTREAM_DIR}/rx/Teensy"
@@ -276,6 +270,14 @@ target_include_directories(websdr.bin PUBLIC
     "${UPSTREAM_DIR}/pkgs/utf8/"
     "${UPSTREAM_DIR}/pkgs/mqtt-c/"
 )
+
+add_executable(websdr.bin ${KIWI_SRCS} ${EXT_SRCS}
+    "${UPSTREAM_DIR}/rx/super_nr/super_nr.c"
+    ${CMAKE_BINARY_DIR}/edata_always.cpp ${CMAKE_BINARY_DIR}/edata_always2.cpp ${CMAKE_BINARY_DIR}/edata_embed.cpp
+)
+#add_dependencies(websdr.bin kiwi_gen_h)
+
+target_include_directories(websdr.bin PUBLIC ${KIWI_INCLUDE_DIRS})
 
 target_include_directories(websdr.bin PUBLIC ${FFTW3_INCLUDE_DIRS})
 
@@ -720,39 +722,7 @@ endfunction()
 download_if_needed("http://www.eibispace.de/dx/sked-a26.csv" ${PROJECT_BINARY_DIR}/sked-current.csv)
 
 add_executable(eibi_proc ${UPSTREAM_DIR}/pkgs/EiBi/eibi_proc.cpp)
-target_include_directories(eibi_proc PUBLIC
-    "."
-    ${PLATFORM_INC}
-    "${UPSTREAM_DIR}/"
-    "${UPSTREAM_DIR}/support"
-    "${UPSTREAM_DIR}/init"
-    "${UPSTREAM_DIR}/rx"
-    "${UPSTREAM_DIR}/web"
-    "${UPSTREAM_DIR}/dev"
-    "${UPSTREAM_DIR}/rx/CuteSDR"
-    "${UPSTREAM_DIR}/rx/csdr"
-    "${UPSTREAM_DIR}/rx/Teensy"
-    "${UPSTREAM_DIR}/rx/kiwi"
-    "${UPSTREAM_DIR}/rx/wdsp"
-    "${UPSTREAM_DIR}/rx/CMSIS"
-    "${UPSTREAM_DIR}/rx/fldigi/rsid"
-    "${UPSTREAM_DIR}/rx/fldigi"
-    "${UPSTREAM_DIR}/net"
-
-    "${UPSTREAM_DIR}/extensions"
-    "${UPSTREAM_DIR}/extensions/noise_blank"
-    "${UPSTREAM_DIR}/extensions/wspr"
-    "${UPSTREAM_DIR}/extensions/DRM"
-    "${UPSTREAM_DIR}/extensions/FT8"
-    "${UPSTREAM_DIR}/extensions/noise_filter"
-    "${UPSTREAM_DIR}/extensions/DRM/dream"
-    "${UPSTREAM_DIR}/extensions/DRM/dream/resample"
-
-    "${UPSTREAM_DIR}/pkgs/jsmn"
-    "${UPSTREAM_DIR}/pkgs/mongoose"
-    "${UPSTREAM_DIR}/pkgs/sha256"
-    "${UPSTREAM_DIR}/pkgs/utf8/"
-)
+target_include_directories(eibi_proc PUBLIC ${KIWI_INCLUDE_DIRS})
 
 add_custom_command(
     COMMAND ${PROJECT_BINARY_DIR}/eibi_proc ${PROJECT_BINARY_DIR}/sked-current.csv ${PROJECT_BINARY_DIR}/EiBi.h

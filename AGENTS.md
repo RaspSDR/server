@@ -97,7 +97,9 @@ cmake --build build --parallel
 
 Important build behavior:
 
-- `ZYNQ` and `ENABLE_HDFL` default to `ON`.
+- `ENABLE_HDFL` defaults to `ON`. There is no build option for the Zynq
+  hardware path: it is always compiled, and only the native harness replaces
+  it (see "Native emulator and browser harness").
 - CMake selects ARMv7-A/Cortex-A9/NEON/hard-float flags only when the build
   environment reports an ARM processor.
 - A non-ARM build enters the `EMULATOR` branch and disables HFDL. It may be

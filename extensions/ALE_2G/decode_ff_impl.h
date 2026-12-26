@@ -72,8 +72,6 @@ Each 24-bit baseband word is Golay FEC encoded to 49-bits (48 + 1 stuff bit).
 #include "decode_ff.h"
 #include "AudioResample.h"     // from DRM/dream/resample
 
-#include <fftw3.h>
-
 #ifdef STANDALONE_TEST
     double ext_update_get_sample_rateHz(int rx_chan) { return 0; }
     int ext_send_msg(int rx_chan, bool debug, const char *msg, ...) { return 0; }
@@ -116,10 +114,6 @@ namespace ale {
         Complex     fft_out[HALF_FFT_SIZE];
         ALE_MAG     fft_mag[HALF_FFT_SIZE];
         
-        fftwf_plan    dft_plan;
-        fftwf_complex dft_in[sizeof(fftwf_complex) * FFT_SIZE];
-        fftwf_complex dft_out[sizeof(fftwf_complex) * FFT_SIZE];
-
         ALE_REAL    fft_history[FFT_SIZE];
         int         fft_history_offset;
 

@@ -343,6 +343,24 @@ if(NATIVE_HARNESS)
         COMMAND test_cw_skimmer_replay
             "${UPSTREAM_DIR}/unix_env/kiwi.config/samples/CW.test.au"
     )
+    add_executable(test_wspr_codec
+        tests/test_wspr_codec.cpp
+        extensions/wspr/wspr_message.cpp
+    )
+    target_include_directories(test_wspr_codec PRIVATE
+        "${UPSTREAM_DIR}"
+        "${UPSTREAM_DIR}/zynq"
+        "${UPSTREAM_DIR}/support"
+        "${UPSTREAM_DIR}/init"
+        "${UPSTREAM_DIR}/rx"
+        "${UPSTREAM_DIR}/rx/CuteSDR"
+        "${UPSTREAM_DIR}/net"
+        "${UPSTREAM_DIR}/extensions"
+        "${UPSTREAM_DIR}/extensions/wspr"
+        "${UPSTREAM_DIR}/pkgs/jsmn"
+    )
+    add_test(NAME wspr_codec COMMAND test_wspr_codec)
+
     find_program(PYTHON3_COMMAND NAMES python3 REQUIRED)
     add_test(
         NAME cw_skimmer_stream_corpus

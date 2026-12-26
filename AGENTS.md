@@ -38,6 +38,8 @@ Treat ARM/Alpine behavior as authoritative.
 - `zynq/`: Zynq-7010 hardware integration, FPGA loading, peripherals, and
   Linux driver access.
 - `rx/`: receiver, audio, waterfall, filtering, and DSP data paths.
+  `rx/DSP.md` records which DSP library to use for each operation and the
+  exceptions that are deliberately kept.
 - `net/`: networking, services, updates, MQTT, and connection buffers.
 - `support/`: threading/coroutine compatibility, shared memory, diagnostics,
   timing, strings, and common runtime utilities.
@@ -294,6 +296,11 @@ the existing `known_hosts` entry merely to continue a test.
 - Check return values for system calls and hardware I/O using the repository's
   established error-reporting patterns. Do not silently continue after device,
   configuration, or asset-generation failures.
+- For DSP work, follow `rx/DSP.md`: FFTs go through FFTW3, blockwise vector
+  kernels go through the CMSIS sources listed in `CMakeLists.txt`, and do not
+  replace a working sample-by-sample kernel without a benchmark on the ARM
+  target. Pin the response of any changed kernel in `tests/test_rx_dsp.cpp` or
+  a matching CTest case.
 - When adding an extension, update the `EXTENSIONS` list in `CMakeLists.txt`
   and add matching browser assets under `web/extensions/` when required.
 - When changing web assets, rebuild so the minified copies and embedded

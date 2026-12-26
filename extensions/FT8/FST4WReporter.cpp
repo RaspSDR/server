@@ -6,6 +6,13 @@
 #include <string.h>
 #include <math.h>
 
+// whole Hz, away from zero on a tie, so the reported MHz digit is not decided
+// by how the compiler evaluates the division by 1e6
+static long round_hz(double hz)
+{
+    return (long) (hz >= 0? hz + 0.5 : hz - 0.5);
+}
+
 static bool valid_grid(const char *grid)
 {
     size_t n = strlen(grid);
@@ -81,14 +88,22 @@ bool fst4w_report_url(const char *encoded_rcall, const char *rgrid,
 
     char request[512];
     // WSPRnet's receiver frequency is the passband center, not the USB dial.
+    // WSPRnet resolution is 1 Hz, so round to whole Hz before scaling to MHz.
+    // Dividing a fractional Hz value by 1e6 directly changes the last reported
+    // digit when -ffast-math rewrites the division as a multiply by the
+    // reciprocal, which made host builds post a 1 Hz different spot from the ARM
+    // target (which has no -ffast-math).
+    long rqrg_hz = round_hz(dial_freq_hz + 1500);
+    long tqrg_hz = round_hz(dial_freq_hz + audio_freq_hz);
+
     int len = snprintf(request, sizeof(request),
         "http://wsprnet.org/post/?function=wspr&rcall=%s&rgrid=%s&rqrg=%.6f&"
         "date=%02d%02d%02d&time=%02d%02d&sig=%.0f&dt=%.1f&drift=0&"
         "tqrg=%.6f&tcall=%s&tgrid=%s&dbm=%s&version=web-888&mode=%d",
-        encoded_rcall, receiver_grid, (dial_freq_hz + 1500) / 1e6,
+        encoded_rcall, receiver_grid, rqrg_hz / 1e6,
         (slot.tm_year + 1900) % 100, slot.tm_mon + 1, slot.tm_mday,
         slot.tm_hour, slot.tm_min, roundf(snr), dt,
-        (dial_freq_hz + audio_freq_hz) / 1e6, call, grid, power, mode);
+        tqrg_hz / 1e6, call, grid, power, mode);
     if (len < 0 || (size_t) len >= sizeof(request))
         return false;
     url.assign(request, len);

@@ -33,7 +33,7 @@ Boston, MA  02110-1301, USA.
 #include "services.h"
 #include "peri.h"
 #include "sha256.h"
-#include "jsmn.h"
+#include "update_release.h"
 #ifdef NATIVE_HARNESS
 #include "system.h"
 #endif
@@ -89,14 +89,16 @@ static const char* update_api_base()
     return "https://www.rx-888.com/api";
 }
 
-static bool is_valid_release_url(const std::string& url)
+// the only base an http package link may be fetched from; empty in production,
+// where release_parse() then requires https
+static std::string release_url_base()
 {
 #ifdef NATIVE_HARNESS
     const char* base = update_api_base();
     if (strncmp(base, "http://127.0.0.1:", 17) == 0)
-        return url.compare(0, strlen(base), base) == 0;
+        return base;
 #endif
-    return url.compare(0, 8, "https://") == 0;
+    return "";
 }
 
 enum fail_reason_e {
@@ -153,152 +155,6 @@ static void report_progress(conn_t* conn, const char* msg) {
     kiwi_ifree(msg_m, "msg_m");
 }
 
-typedef struct {
-    std::string date, filename, sha256, link, mirror, changes;
-    int maj, min;
-} release_t;
-
-static int json_skip(const jsmntok_t* tok, int index)
-{
-    int next = index + 1;
-    for (int i = 0; i < tok[index].size; i++)
-        next = json_skip(tok, next);
-    return next;
-}
-
-static bool json_token_eq(const char* json, const jsmntok_t* tok, const char* value)
-{
-    int len = tok->end - tok->start;
-    return tok->type == JSMN_STRING && (int) strlen(value) == len &&
-        strncmp(&json[tok->start], value, len) == 0;
-}
-
-static int json_object_value(const char* json, const jsmntok_t* tok, int object, const char* key)
-{
-    if (tok[object].type != JSMN_OBJECT)
-        return -1;
-
-    int pos = object + 1;
-    for (int i = 0; i < tok[object].size; i++) {
-        if (json_token_eq(json, &tok[pos], key))
-            return pos + 1;
-        pos = json_skip(tok, pos + 1);
-    }
-    return -1;
-}
-
-static bool json_string_value(const char* json, const jsmntok_t* tok, int index, std::string* value)
-{
-    if (index < 0 || tok[index].type != JSMN_STRING)
-        return false;
-    value->assign(&json[tok[index].start], tok[index].end - tok[index].start);
-    return true;
-}
-
-static bool release_date_to_version(const std::string& date, int* maj, int* min)
-{
-    int year, month, day;
-    if (date.size() != 10 || sscanf(date.c_str(), "%4d-%2d-%2d", &year, &month, &day) != 3 ||
-        date[4] != '-' || date[7] != '-' || month < 1 || month > 12 || day < 1 || day > 31)
-        return false;
-
-    *maj = year;
-    *min = month * 100 + day;
-    return true;
-}
-
-static bool is_hex_sha256(const std::string& sha256)
-{
-    if (sha256.size() != 64)
-        return false;
-    for (size_t i = 0; i < sha256.size(); i++) {
-        if (!isxdigit((unsigned char) sha256[i]))
-            return false;
-    }
-    return true;
-}
-
-static bool is_safe_release_filename(const std::string& filename)
-{
-    if (filename.size() < 5 || filename.substr(filename.size() - 4) != ".zip")
-        return false;
-    for (size_t i = 0; i < filename.size(); i++) {
-        unsigned char ch = filename[i];
-        if (!isalnum(ch) && ch != '.' && ch != '_' && ch != '-')
-            return false;
-    }
-    return true;
-}
-
-static bool is_sd_image_release_filename(const std::string& filename)
-{
-    static const char* prefix = "web-888-alpine-";
-    const size_t prefix_len = strlen(prefix);
-    const size_t date_len = 8;
-    const size_t suffix_len = 4;
-    if (filename.compare(0, prefix_len, prefix) != 0 ||
-        filename.size() < prefix_len + date_len + suffix_len ||
-        filename.compare(filename.size() - suffix_len, suffix_len, ".zip") != 0)
-        return false;
-    size_t date_start = filename.size() - suffix_len - date_len;
-    for (size_t i = date_start; i < date_start + date_len; i++) {
-        if (!isdigit((unsigned char) filename[i]))
-            return false;
-    }
-    return true;
-}
-
-static bool release_parse(const char* json, release_t* release)
-{
-    jsmn_parser parser;
-    jsmntok_t tok[128];
-    jsmn_init(&parser);
-    int ntok = jsmn_parse(&parser, json, strlen(json), tok, ARRAY_LEN(tok));
-    if (ntok < 1 || tok[0].type != JSMN_OBJECT)
-        return false;
-
-    int release_object = json_object_value(json, tok, 0, "release");
-    if (release_object < 0)
-        release_object = 0;
-
-    int downloads = json_object_value(json, tok, release_object, "downloads");
-    if (!json_string_value(json, tok, json_object_value(json, tok, release_object, "date"), &release->date) ||
-        downloads < 0 || tok[downloads].type != JSMN_ARRAY || tok[downloads].size < 1)
-        return false;
-
-    int download = downloads + 1;
-    if (tok[download].type != JSMN_OBJECT ||
-        !json_string_value(json, tok, json_object_value(json, tok, download, "filename"), &release->filename) ||
-        !json_string_value(json, tok, json_object_value(json, tok, download, "sha256"), &release->sha256) ||
-        !json_string_value(json, tok, json_object_value(json, tok, download, "link"), &release->link) ||
-        !release_date_to_version(release->date, &release->maj, &release->min) ||
-        !is_hex_sha256(release->sha256) ||
-        !is_safe_release_filename(release->filename) ||
-        !is_valid_release_url(release->link))
-        return false;
-
-    int mirror = json_object_value(json, tok, download, "mirror");
-    if (mirror >= 0 && (!json_string_value(json, tok, mirror, &release->mirror) ||
-                       !is_valid_release_url(release->mirror)))
-        return false;
-
-    int changes = json_object_value(json, tok, release_object, "changes");
-    if (changes >= 0 && tok[changes].type == JSMN_ARRAY) {
-        int pos = changes + 1;
-        for (int i = 0; i < tok[changes].size; i++) {
-            std::string change;
-            if (!json_string_value(json, tok, pos, &change))
-                return false;
-            if (!release->changes.empty())
-                release->changes += "\n";
-            release->changes += change;
-            pos = json_skip(tok, pos);
-        }
-    }
-
-    return true;
-}
-
 static bool sha256_file(const char* filename, char actual[65])
 {
     FILE* fp = fopen(filename, "rb");
@@ -343,25 +199,10 @@ static bool archive_paths_safe(const std::string& archive)
     bool ok = true;
     while (fgets(path, sizeof(path), fp) != NULL) {
         path[strcspn(path, "\r\n")] = '\0';
-        if (path[0] == '\0' || path[0] == '/' || strstr(path, "\\") != NULL) {
+        if (!archive_entry_path_safe(path)) {
             ok = false;
             break;
         }
-
-        const char* part = path;
-        while (*part != '\0') {
-            const char* slash = strchr(part, '/');
-            size_t len = slash? (size_t) (slash - part) : strlen(part);
-            if (len == 0 || (len == 2 && strncmp(part, "..", 2) == 0)) {
-                ok = false;
-                break;
-            }
-            if (slash == NULL)
-                break;
-            part = slash + 1;
-        }
-        if (!ok)
-            break;
     }
 
     if (pclose(fp) != 0)
@@ -504,7 +345,7 @@ static void _update_task(void* param) {
                        (alpha? "" : "?stable=true");
     metadata = curl_get(metadata_url.c_str(), 15, &status);
 
-    if (metadata == NULL || status != 0 || !release_parse(kstr_sp(metadata), &release)) {
+    if (metadata == NULL || status != 0 || !release_parse(kstr_sp(metadata), &release, release_url_base())) {
         lprintf("UPDATE: failed to get valid latest release information from server (curl status %d)\n", status);
         if (metadata) kstr_free(metadata);
         fail_reason = FAIL_VERSION;

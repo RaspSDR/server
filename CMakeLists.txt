@@ -390,6 +390,17 @@ if(NATIVE_HARNESS)
     target_include_directories(test_rx_dsp PRIVATE ${KIWI_INCLUDE_DIRS} ${FFTW3_INCLUDE_DIRS})
     add_test(NAME rx_dsp COMMAND test_rx_dsp)
 
+    add_executable(test_update_release tests/test_update_release.cpp
+        "${UPSTREAM_DIR}/net/update_release.cpp"
+        "${UPSTREAM_DIR}/init/jsmn_ext.cpp")
+    target_include_directories(test_update_release PRIVATE
+        "${UPSTREAM_DIR}"
+        "${UPSTREAM_DIR}/net"
+        "${UPSTREAM_DIR}/init"
+        "${UPSTREAM_DIR}/pkgs/jsmn"
+    )
+    add_test(NAME update_release COMMAND test_update_release)
+
     add_executable(test_wspr_codec
         tests/test_wspr_codec.cpp
         extensions/wspr/wspr_message.cpp

@@ -2,13 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
-
-#define REQUIRE(condition) do { \
-    if (!(condition)) { \
-        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
-        exit(1); \
-    } \
-} while (0)
+#include "test_assert.h"
 
 // base-27 callsign packing from the WSPR specification, implemented here
 // independently of the decoder so that the two can be cross-checked

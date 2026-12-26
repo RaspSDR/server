@@ -1,7 +1,7 @@
 #include "si5351/I2CInterface.h"
 #include "si5351/si5351.h"
 
-#include <assert.h>
+#include "test_assert.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -93,75 +93,75 @@ static void test_profile(uint32_t adc_hz, uint32_t pll_hz,
     uint8_t expected_pll_mult, uint8_t expected_ms_div) {
     FakeI2C bus;
     Si5351 clock(0x60, &bus);
-    assert(clock.init(SI5351_CRYSTAL_LOAD_0PF, 24576000, 0));
+    REQUIRE(clock.init(SI5351_CRYSTAL_LOAD_0PF, 24576000, 0));
 
     clock.clear_io_error();
     bus.clear_writes();
     clock.set_ms_source(SI5351_CLK0, SI5351_PLLB);
-    assert(clock.set_freq_manual(
+    REQUIRE(clock.set_freq_manual(
         (uint64_t) adc_hz * 100, (uint64_t) pll_hz * 100, SI5351_CLK0) == 0);
-    assert(!clock.io_error_detected());
-    assert(clock.pll_assignment[SI5351_CLK0] == SI5351_PLLB);
-    assert((bus.regs[SI5351_CLK0_CTRL] & SI5351_CLK_PLL_SELECT) != 0);
-    assert((bus.regs[SI5351_CLK0_CTRL] & SI5351_CLK_INTEGER_MODE) != 0);
+    REQUIRE(!clock.io_error_detected());
+    REQUIRE(clock.pll_assignment[SI5351_CLK0] == SI5351_PLLB);
+    REQUIRE((bus.regs[SI5351_CLK0_CTRL] & SI5351_CLK_PLL_SELECT) != 0);
+    REQUIRE((bus.regs[SI5351_CLK0_CTRL] & SI5351_CLK_INTEGER_MODE) != 0);
 
     uint32_t pll_p1 = decode_p1(bus.regs, SI5351_PLLB_PARAMETERS);
     uint32_t ms_p1 = decode_p1(bus.regs, SI5351_CLK0_PARAMETERS);
-    assert(pll_p1 == 128U * expected_pll_mult - 512U);
-    assert(decode_p2(bus.regs, SI5351_PLLB_PARAMETERS) == 0);
-    assert(ms_p1 == 128U * expected_ms_div - 512U);
-    assert(decode_p2(bus.regs, SI5351_CLK0_PARAMETERS) == 0);
+    REQUIRE(pll_p1 == 128U * expected_pll_mult - 512U);
+    REQUIRE(decode_p2(bus.regs, SI5351_PLLB_PARAMETERS) == 0);
+    REQUIRE(ms_p1 == 128U * expected_ms_div - 512U);
+    REQUIRE(decode_p2(bus.regs, SI5351_CLK0_PARAMETERS) == 0);
 
     int disable_i = write_index(bus.writes, SI5351_OUTPUT_ENABLE_CTRL, true);
     int ms_i = write_index(bus.writes, SI5351_CLK0_PARAMETERS, false);
     int pll_i = write_index(bus.writes, SI5351_PLLB_PARAMETERS, false);
     int reset_i = write_index(bus.writes, SI5351_PLL_RESET, false);
     int enable_i = write_index(bus.writes, SI5351_OUTPUT_ENABLE_CTRL, false);
-    assert(disable_i >= 0);
-    assert(ms_i > disable_i && pll_i > disable_i);
-    assert(ms_i < reset_i && pll_i < reset_i);
-    assert(enable_i > reset_i);
+    REQUIRE(disable_i >= 0);
+    REQUIRE(ms_i > disable_i && pll_i > disable_i);
+    REQUIRE(ms_i < reset_i && pll_i < reset_i);
+    REQUIRE(enable_i > reset_i);
 
     clock.clear_io_error();
     bus.clear_writes();
     bus.fail_write = true;
-    assert(clock.set_freq_manual(
+    REQUIRE(clock.set_freq_manual(
         (uint64_t) adc_hz * 100, (uint64_t) pll_hz * 100, SI5351_CLK0) != 0);
-    assert(clock.io_error_detected());
-    assert(bus.writes.empty());
+    REQUIRE(clock.io_error_detected());
+    REQUIRE(bus.writes.empty());
 
     clock.clear_io_error();
     bus.clear_writes();
     bus.reset_reads();
     bus.fail_read_on = 1;
-    assert(clock.set_freq_manual(
+    REQUIRE(clock.set_freq_manual(
         (uint64_t) adc_hz * 100, (uint64_t) pll_hz * 100, SI5351_CLK0) != 0);
-    assert(clock.io_error_detected());
-    assert(bus.writes.empty());
+    REQUIRE(clock.io_error_detected());
+    REQUIRE(bus.writes.empty());
 
     clock.clear_io_error();
     bus.clear_writes();
     bus.reset_reads();
     bus.fail_read_on = 2;
-    assert(clock.set_freq_manual(
+    REQUIRE(clock.set_freq_manual(
         (uint64_t) adc_hz * 100, (uint64_t) pll_hz * 100, SI5351_CLK0) != 0);
-    assert(clock.io_error_detected());
-    assert(bus.writes.size() == 1);
-    assert(bus.writes[0].reg == SI5351_OUTPUT_ENABLE_CTRL);
-    assert((bus.writes[0].value & 1) != 0);
+    REQUIRE(clock.io_error_detected());
+    REQUIRE(bus.writes.size() == 1);
+    REQUIRE(bus.writes[0].reg == SI5351_OUTPUT_ENABLE_CTRL);
+    REQUIRE((bus.writes[0].value & 1) != 0);
 }
 
 static void test_init_failures() {
     FakeI2C bus;
     bus.regs[SI5351_DEVICE_STATUS] = SI5351_STATUS_SYS_INIT;
     Si5351 stuck_clock(0x60, &bus);
-    assert(!stuck_clock.init(SI5351_CRYSTAL_LOAD_0PF, 24576000, 0));
+    REQUIRE(!stuck_clock.init(SI5351_CRYSTAL_LOAD_0PF, 24576000, 0));
 
     FakeI2C read_error_bus;
     read_error_bus.fail_read_on = 1;
     Si5351 read_error_clock(0x60, &read_error_bus);
-    assert(!read_error_clock.init(SI5351_CRYSTAL_LOAD_0PF, 24576000, 0));
-    assert(read_error_clock.io_error_detected());
+    REQUIRE(!read_error_clock.init(SI5351_CRYSTAL_LOAD_0PF, 24576000, 0));
+    REQUIRE(read_error_clock.io_error_detected());
 }
 
 int main() {

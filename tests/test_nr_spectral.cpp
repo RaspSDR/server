@@ -26,13 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-
-#define REQUIRE(condition) do { \
-    if (!(condition)) { \
-        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
-        _exit(1); \
-    } \
-} while (0)
+#include "test_assert.h"
 
 // normally supplied by main.cpp and rx_sound.cpp
 int snd_rate;

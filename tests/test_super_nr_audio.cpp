@@ -4,13 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define REQUIRE(condition) do { \
-    if (!(condition)) { \
-        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
-        exit(1); \
-    } \
-} while (0)
+#include "test_assert.h"
 
 static int16_t pcm[SUPER_NR_HOP], input[SUPER_NR_HOP];
 static super_nr reference;

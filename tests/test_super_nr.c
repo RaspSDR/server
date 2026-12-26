@@ -5,13 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define REQUIRE(condition) do { \
-    if (!(condition)) { \
-        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
-        exit(1); \
-    } \
-} while (0)
+#include "test_assert.h"
 
 static super_nr state, other, saved;
 static float samples[512], input[512], previous[512], packed[1024], real[1024];

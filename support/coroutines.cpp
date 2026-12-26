@@ -70,15 +70,18 @@ struct Task Tasks[MAX_TASKS];
 static __thread struct Task* current;
 pthread_mutex_t task_lock;
 
-// terminate current thread
+// Terminate the thread by destroying the task that was passed in. Both callers
+// pass the calling thread's own task, so this is the same object as the
+// thread-local `current`, but using the argument is what stays correct when
+// the handler runs from pthread_cancel().
 static void TaskCleanup(void* param) {
     struct Task* current_task = (struct Task*)param;
-    pthread_cond_destroy(&current->cond);
-    pthread_mutex_destroy(&current->mutex);
+    pthread_cond_destroy(&current_task->cond);
+    pthread_mutex_destroy(&current_task->mutex);
 
     // clear out task
     pthread_mutex_lock(&task_lock);
-    current->entry = nullptr;
+    current_task->entry = nullptr;
     pthread_mutex_unlock(&task_lock);
 }
 

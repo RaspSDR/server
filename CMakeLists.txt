@@ -285,12 +285,23 @@ target_link_directories(websdr.bin PUBLIC
     ${GLFW3_LIBRARY_DIRS}
 )
 
+# libunwind also exports the generic Unwind_* entry points that libgcc_s and
+# libstdc++ use for C++ unwinding, and the dynamic linker binds the first
+# DT_NEEDED library that provides them. When libunwind wins, a forced unwind
+# from pthread_exit() faults because its context is not the one libgcc_s
+# created. Search libgcc_s first on host builds; support/printf.cpp only calls
+# the unw_*() backtrace API, which just libunwind defines.
+set(UNWIND_LINK ${UNWIND_LIBRARIES})
+if(EMULATOR)
+    set(UNWIND_LINK gcc_s ${UNWIND_LIBRARIES})
+endif()
+
 target_link_libraries(websdr.bin PRIVATE
     libfftw3f.a libfftw3f_threads.a
     ${ZLIB_LIBRARIES}
     ${GPS_LIBRARIES}
     ${FDKAAC_LIBRARIES}
-    ${UNWIND_LIBRARIES}
+    ${UNWIND_LINK}
     ${CONFIG_LIBRARIES}
     ${CURL_LIBRARIES}
     ${SSL_LIBRARIES}

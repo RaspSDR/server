@@ -43,6 +43,9 @@ def main():
     parser.add_argument("--corpus", required=True)
     parser.add_argument("--confidence", type=float)
     parser.add_argument("--stream", action="store_true")
+    parser.add_argument(
+        "--max-cer", type=float, help="fail when the corpus CER exceeds this value"
+    )
     args = parser.parse_args()
 
     total_distance = 0
@@ -78,12 +81,18 @@ def main():
             f"actual={actual!r}"
         )
 
+    character_error_rate = total_distance / total_characters
     print(
         f"TOTAL exact={exact}/{len(CASES)} "
         f"edit={total_distance}/{total_characters} "
-        f"CER={total_distance / total_characters:.3f}"
+        f"CER={character_error_rate:.3f}"
     )
-    return 2 if failed else 0
+    if failed:
+        return 2
+    if args.max_cer is not None and character_error_rate > args.max_cer:
+        print(f"FAIL CER {character_error_rate:.3f} exceeds {args.max_cer:.3f}")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -34,11 +34,12 @@ The scorer defaults to `tests/fixtures/cw/` and fails when:
 - any unmatched output track is emitted; or
 - average first-output latency exceeds 5 seconds.
 
-The same regression is registered with CTest:
+The same regression is registered with CTest, together with the
+single-carrier decoder regressions described below:
 
 ```sh
 ctest --test-dir build-native \
-  -R 'cw_skimmer_(replay|stream_corpus)' --output-on-failure
+  -R 'cw_skimmer_(replay|stream_corpus)|bayes_hsmm_(corpus|stream)' --output-on-failure
 ```
 
 ## Inspect one replay
@@ -79,6 +80,10 @@ build-native/test_bayes_hsmm \
 ```
 
 Use WPM `0` without `--stream` to exercise automatic speed selection.
+
+Both forms are registered with CTest against the checked-in corpus and fail
+when the corpus character error rate exceeds the limit given to
+`tests/score_bayes_hsmm_corpus.py --max-cer`.
 
 ## Optional independent recordings
 

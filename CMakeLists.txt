@@ -375,6 +375,25 @@ if(NATIVE_HARNESS)
     )
     target_include_directories(test_bayes_hsmm PRIVATE "${UPSTREAM_DIR}")
 
+    # single-carrier Bayesian decoder regression on the checked-in CW corpus
+    add_test(
+        NAME bayes_hsmm_corpus
+        COMMAND ${PYTHON3_COMMAND}
+            "${UPSTREAM_DIR}/tests/score_bayes_hsmm_corpus.py"
+            --decoder $<TARGET_FILE:test_bayes_hsmm>
+            --corpus "${UPSTREAM_DIR}/tests/fixtures/cw"
+            --max-cer 0.05
+    )
+    add_test(
+        NAME bayes_hsmm_stream
+        COMMAND ${PYTHON3_COMMAND}
+            "${UPSTREAM_DIR}/tests/score_bayes_hsmm_corpus.py"
+            --decoder $<TARGET_FILE:test_bayes_hsmm>
+            --corpus "${UPSTREAM_DIR}/tests/fixtures/cw"
+            --stream
+            --max-cer 0.10
+    )
+
     find_program(NODE_COMMAND NAMES node REQUIRED)
     add_test(
         NAME native_mqtt

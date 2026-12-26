@@ -42,7 +42,6 @@ Boston, MA  02110-1301, USA.
 #include "rx_util.h"
 #include "options.h"
 #include "peri.h"
-#include "arm_math.h"
 
 #include <string.h>
 #include <stdio.h>

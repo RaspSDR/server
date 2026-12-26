@@ -22,16 +22,17 @@
 #include "rx_noise.h"
 #include "teensy.h"
 #include "noise_filter.h"
-#include "arm_math.h"
-#include "arm_const_structs.h"
 #include "rx_sound.h"
+#include <fftw3.h>
 #include <math.h>
 
 #define FFT_FULL 512
 #define FFT_HALF 256
 
-const static arm_cfft_instance_f32* NR_FFT = &arm_cfft_sR_f32_len512;
-const static arm_cfft_instance_f32* NR_iFFT = &arm_cfft_sR_f32_len512;
+// FFTW leaves the inverse transform unnormalized while the vendored CMSIS cfft
+// used here before scaled it by 1/N, so keep that scale to leave the
+// reconstructed audio at the level the spectral subtraction is tuned for.
+#define IFFT_SCALE (1.0f / (f32_t) FFT_FULL)
 
 const f32_t psthr = 0.99; // threshold for smoothed speech probability [0.99]
 const f32_t pnsaf = 0.01; // noise probability safety value [0.01]
@@ -51,7 +52,11 @@ struct nr_spectral_t {
     f32_t xih1r;
     f32_t pfac;
 
-    TYPECPX FFT_buffer[FFT_FULL];
+    // allocated by fftwf_alloc_complex() so that the FFTW plans created in
+    // nr_spectral_init() can reference it; plans are bound to buffer addresses
+    // so each channel needs its own buffer and plans
+    TYPECPX* FFT_buffer;
+    fftwf_plan FFT_plan, iFFT_plan;
     f32_t last_sample_buffer[FFT_HALF];
     f32_t last_iFFT_result[FFT_HALF];
 
@@ -85,6 +90,18 @@ void nr_spectral_init(int rx_chan, TYPEREAL nr_param[NOISE_PARAMS]) {
         s->init = true;
         s->first_time = 1;
 
+        s->FFT_buffer = (TYPECPX *) fftwf_alloc_complex(FFT_FULL);
+        check(s->FFT_buffer != NULL);
+
+        // FFTW_MEASURE overwrites the buffer while timing the plan, which is fine
+        // because nr_spectral_process() fills it completely before executing
+        s->FFT_plan = fftwf_plan_dft_1d(FFT_FULL, (fftwf_complex *) s->FFT_buffer,
+            (fftwf_complex *) s->FFT_buffer, FFTW_FORWARD, FFTW_MEASURE);
+        s->iFFT_plan = fftwf_plan_dft_1d(FFT_FULL, (fftwf_complex *) s->FFT_buffer,
+            (fftwf_complex *) s->FFT_buffer, FFTW_BACKWARD, FFTW_MEASURE);
+        check(s->FFT_plan != NULL);
+        check(s->iFFT_plan != NULL);
+
         tinc = 1.0 / ((f32_t)snd_rate / FFT_FULL * 2);
         tax = -tinc / logf(0.8);
         tap = -tinc / logf(0.9);
@@ -112,6 +129,12 @@ void nr_spectral_process(int rx_chan, int nsamps, TYPEMONO16* inputsamples, TYPE
     nr_spectral_t* s = &nr_spectral[rx_chan];
     snd_t* snd = &snd_inst[rx_chan];
     assert(nsamps == FFT_FULL);
+
+    // "SET nr algo=NR_SPECTRAL" selects this filter before a client has sent any
+    // parameters, and nr_spectral_init() is what creates the buffer and the FFTW
+    // plans. Leave the samples alone until then.
+    if (!s->init)
+        return;
 
     int ai;
     int VAD_low = 0, VAD_high = 0;
@@ -159,7 +182,7 @@ void nr_spectral_process(int rx_chan, int nsamps, TYPEMONO16* inputsamples, TYPE
         }
 
         // FFT calculation is performed in-place, FFT_buffer: [re, im, re, im, re, im . . .]
-        arm_cfft_f32(NR_FFT, (TYPEREAL*)s->FFT_buffer, 0, 1);
+        fftwf_execute(s->FFT_plan);
 
         f32_t NR_X[FFT_HALF];
 
@@ -339,10 +362,11 @@ void nr_spectral_process(int rx_chan, int nsamps, TYPEMONO16* inputsamples, TYPE
         }
 
         // perform iFFT (in-place)
-        arm_cfft_f32(NR_iFFT, (TYPEREAL*)s->FFT_buffer, 1, 1);
+        fftwf_execute(s->iFFT_plan);
 
         // perform windowing after iFFT
         for (int i = 0; i < FFT_FULL; i++) {
+            s->FFT_buffer[i].re *= IFFT_SCALE;
             s->FFT_buffer[i].re *= sqrtHann_256[i / 2];
         }
 

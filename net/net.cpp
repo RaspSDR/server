@@ -302,7 +302,6 @@ isLocal_t isLocal_if_ip(conn_t* conn, char* remote_ip_s, const char* log_prefix)
         return IS_NOT_LOCAL;
     }
 
-    bool is_local = false;
     isLocal_t isLocal = IS_NOT_LOCAL;
     bool have_server_local = false;
     int check = 0, n;

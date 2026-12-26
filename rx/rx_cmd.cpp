@@ -606,8 +606,10 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
 
             int badp = BADP_TRY_AGAIN;
 
-            pdb_printf("PWD %s %s RESULT: allow=%d pwd_s=<%s> pwd_m=<%s> cant_determine=%d is_local=%d is_local_e=%d %s\n",
-                       type_m, uri, allow, pwd_s, pwd_m, cant_determine, is_local, is_local_e, conn->remote_ip);
+            // pwd_not_required is diagnostic only: it distinguishes an auto-login allowed by the
+            // local subnet from one allowed by a matching password. Nothing gates on it.
+            pdb_printf("PWD %s %s RESULT: allow=%d pwd_not_required=%d pwd_s=<%s> pwd_m=<%s> cant_determine=%d is_local=%d is_local_e=%d %s\n",
+                       type_m, uri, allow, pwd_not_required, pwd_s, pwd_m, cant_determine, is_local, is_local_e, conn->remote_ip);
 
             if (type_admin && (!is_local && !kiwi.allow_admin_conns)) {
                 badp = BADP_DATABASE_UPDATE_IN_PROGRESS;

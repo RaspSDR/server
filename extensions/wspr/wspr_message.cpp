@@ -148,9 +148,11 @@ int unpackgrid(u4_t grid_15b, char *grid)
 
 int unpackpfx(int32_t nprefix, char *call)
 {
-    char nc, pfx[4]={'\0'}, tmpcall[7];
+    char pfx[4]={'\0'}, tmpcall[7];
     int i;
-    int32_t n;
+    // nprefix reaches 97935 at the caller, so nc must stay wider than char:
+    // a truncated nc aliases values above 60125 back into the valid suffix range.
+    int32_t nc, n;
     
     strcpy(tmpcall,call);
     if( nprefix < 60000 ) {		// < 0xea60

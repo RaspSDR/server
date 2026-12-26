@@ -158,6 +158,16 @@ static void test_prefix()
     REQUIRE(unpackpfx(60126, strcpy(call, "K1ABC")) == 0);
     REQUIRE(strcmp(call, "K1ABC") == 0);
 
+    // the caller passes grid_15b + 32768*(nadd-1), i.e. 0..97935. Only
+    // < 60000 (prefix) and 60000..60125 (suffix) are decodable; everything
+    // above 60125 must be rejected rather than truncated into a valid suffix.
+    for (int32_t p = 0; p <= 97935; p++) {
+        strcpy(call, "K1ABC");
+        int expected = (p <= 60125);
+        REQUIRE(unpackpfx(p, call) == expected);
+        if (!expected) REQUIRE(strcmp(call, "K1ABC") == 0);
+    }
+
     // 1 to 3 character prefixes are base-37 encoded, space is the 37th symbol
     REQUIRE(unpackpfx(10, strcpy(call, "K1ABC")) == 1);
     REQUIRE(strcmp(call, "00A/K1ABC") == 0);

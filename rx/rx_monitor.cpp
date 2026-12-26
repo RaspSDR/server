@@ -162,8 +162,10 @@ void c2s_mon(void* param) {
                 static u4_t lockout;
                 bool locked = (lockout > timer_sec()) ? 1 : 0;
 
-                // int reload = (!locked && pos == 1 && (chan_avail || redirect))? 1:0;
-                int reload = (!locked && pos == 1 && chan_avail) ? 1 : 0;
+                // A queued listener at the head of the queue reloads either to take the
+                // channel that just freed up or, when none can be given here, to be sent
+                // to the url_redirect receiver by the web server (see web.cpp).
+                int reload = (!locked && pos == 1 && (chan_avail || redirect)) ? 1 : 0;
                 if (reload) lockout = timer_sec() + 10;
                 // cprintf(conn_mon, "CAMP: QPOS=%d waiters=%d rx_chans=%d rx_free=%d locked=%d chan_avail=%d redirect=%d reload=%d\n",
                 //     pos, waiters, rx_chans, rx_free, locked, chan_avail, redirect, reload);

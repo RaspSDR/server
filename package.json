@@ -1,9 +1,10 @@
 {
   "private": true,
   "scripts": {
+    "test:js": "node tests/test_ctc.js && node tests/test_acars_parser.js && node tests/test_extension_frequency_offsets.js && node tests/test_ft8_fst4w_test.js",
     "test:native-update": "sh tools/test-native-update.sh",
     "test:native-browser": "tools/test-native-browser.sh",
-    "test:regression": "node tests/test_ctc.js && npm run test:native-browser"
+    "test:regression": "npm run test:js && npm run test:native-browser"
   },
   "devDependencies": {
     "playwright": "1.55.0"

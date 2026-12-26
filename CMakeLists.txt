@@ -395,6 +395,16 @@ if(NATIVE_HARNESS)
     )
 
     find_program(NODE_COMMAND NAMES node REQUIRED)
+
+    # browser-independent unit tests of the JavaScript shipped to clients
+    foreach(js_test test_ctc test_acars_parser test_extension_frequency_offsets test_ft8_fst4w_test)
+        add_test(
+            NAME js_${js_test}
+            COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/${js_test}.js
+        )
+        set_tests_properties(js_${js_test} PROPERTIES
+            WORKING_DIRECTORY "${UPSTREAM_DIR}")
+    endforeach()
     add_test(
         NAME native_mqtt
         COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/native_mqtt_test.js

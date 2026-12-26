@@ -189,10 +189,11 @@ file build/websdr.bin
 ```
 
 The `file` output should identify a 32-bit ARM EABI5 executable with the musl
-ARM hard-float interpreter. For the existing standalone JavaScript test:
+ARM hard-float interpreter. For the standalone JavaScript tests that need no build (the same tests are
+also registered with CTest in a native harness build):
 
 ```sh
-node tests/test_ctc.js
+npm run test:js
 ```
 
 Hardware-sensitive changes require testing on a Zynq-7010 device with the

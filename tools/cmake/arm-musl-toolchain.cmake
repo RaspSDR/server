@@ -3,10 +3,9 @@
 #
 # The compile and link run natively on the host: clang emits ARM code, the host
 # cross binutils link it, and the headers, libraries and crt objects all come
-# from an Alpine ARMv7 musl root, the same root that tools/setup.sh creates for
-# the qemu chroot build. No target program is executed: the one build tool that
-# has to run, eibi_proc, is compiled for the build host. qemu is not involved in
-# building anything.
+# from an Alpine ARMv7 musl root, the same root tools/alpine-sysroot.sh creates.
+# No target program is executed: the one build tool that has to run, eibi_proc,
+# is compiled for the build host. qemu is not involved in building anything.
 #
 #   cmake -S . -B build-arm \
 #       -DALPINE_ROOT=$HOME/alpine/alpine-root \
@@ -16,15 +15,14 @@
 #   QEMU_LD_PREFIX=$HOME/alpine/alpine-root ctest --test-dir build-arm -E "native_"
 #
 # Needs clang and binutils-arm-linux-gnueabihf on the host, CMake 3.19 or newer,
-# and the Alpine root to contain the same -dev packages the chroot build installs.
-# Running the ARM test binaries on the host additionally needs qemu-arm-static
-# and a registered binfmt for ARM; otherwise run them on the receiver.
+# and an Alpine root containing the -dev packages tools/alpine-sysroot.sh
+# installs. Running the ARM test binaries on the host additionally needs
+# qemu-arm-static and a registered binfmt for ARM; otherwise run them on the
+# receiver.
 #
-# This is a development check, not the release build. The binary deployed to a
-# receiver is still produced by the Alpine GCC toolchain, which applies
-# -fsingle-precision-constant and -mvectorize-with-neon-quad; clang has no
-# equivalent of those, so the generated code is not the production one.
-# See AGENTS.md.
+# -fsingle-precision-constant and -mvectorize-with-neon-quad are GCC options with
+# no clang equivalent, so they are applied only when the compiler is GNU. Record
+# which compiler produced a binary before deploying it. See AGENTS.md.
 #
 
 set(CMAKE_SYSTEM_NAME Linux)
@@ -45,7 +43,7 @@ endif()
 if(NOT ALPINE_ROOT)
     message(FATAL_ERROR
         "arm-musl-toolchain.cmake needs ALPINE_ROOT to point at an Alpine ARMv7 root "
-        "(the chroot created by tools/setup.sh): pass -DALPINE_ROOT=$HOME/alpine/alpine-root")
+        "(created by tools/alpine-sysroot.sh): pass -DALPINE_ROOT=$HOME/alpine/alpine-root")
 endif()
 set(ALPINE_ROOT "${ALPINE_ROOT}" CACHE PATH "Alpine ARMv7 musl root to cross compile against")
 
@@ -64,8 +62,9 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 
 # Alpine installs its C++ standard library, crtbegin/crtend and libgcc under a
 # gcc directory named after the Alpine triple, which is not the triple clang
-# knows. Locate it and point clang at it explicitly.
-file(GLOB kiwi_gcc_dirs "${KIWI_ALPINE_ROOT}/usr/lib/gcc/armv7-*/*")
+# knows (and which Alpine has renamed between releases: armv7-... in 3.20,
+# armv6-... for the 3.21 armhf gcc). Match any armv triple.
+file(GLOB kiwi_gcc_dirs "${KIWI_ALPINE_ROOT}/usr/lib/gcc/armv*/*")
 set(KIWI_ALPINE_GCC "")
 foreach(dir ${kiwi_gcc_dirs})
     if(EXISTS "${dir}/libgcc.a" AND EXISTS "${dir}/crtbeginS.o")

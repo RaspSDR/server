@@ -10,65 +10,74 @@ This code is forked from KiwiSDR project.
 1. Use hardware GPS instead of Software Defined GPS receiver
 1. Use PPS signal to tune ADC clock.
 1. Disable ToDA extention for now
-1. Use CMake as build system instead of Makefile. The ARM binary is built on the
-   host with clang, using the Alpine root as a sysroot and without running target
-   code under qemu; building it inside the Alpine root with GCC is still supported.
-   The host (x86) build also uses clang.
+1. Use CMake as build system instead of Makefile. The ARM binary is cross compiled
+   on the host with clang against the Alpine root as a sysroot, so no target code
+   runs during a build and no qemu is needed to build. The host (x86) build also
+   uses clang.
 
-## Setup a build enviorment by qemu
+## Build the ARM target
 
-The instruction is only tested on Debian. It may work on Ubuntu as well but not testsed.
+The ARM binary is built on an x86-64 Linux host (tested on Debian). Nothing from
+the target is executed by the build: clang generates the ARM code, the host
+binutils link it, and the headers, libraries and startup objects come from an
+Alpine ARMv7 musl root used as a sysroot.
 
-1. Install necessary packages
+1. Host packages
+
 ```
-# sudo apt install qemu-user-static binfmt-support wget
-```
-
-2. Create a virtual ARM enviroment (!!not a VM!!)
-```
-# mkdir ~/alpine
-# cd ~/alpine
-# wget http://dl-cdn.alpinelinux.org/alpine/v3.20/main/armv7/apk-tools-static-2.14.4-r1.apk
-# mkdir alpine-apk
-# tar -zxf apk-tools-static-2.14.4-r1.apk --directory=alpine-apk --warning=no-unknown-keyword
-# mkdir -p alpine-root/usr/bin
-# cp /usr/bin/qemu-arm-static alpine-root/usr/bin/
-# mkdir -p alpine-root/etc
-# cp /etc/resolv.conf alpine-root/etc/
-# cp -r alpine-apk/sbin alpine-root/
-# sudo chroot alpine-root /sbin/apk.static --repository http://dl-cdn.alpinelinux.org/alpine/v3.20/main --update-cache --allow-untrusted --initdb add alpine-base
+# sudo apt install clang cmake make binutils-arm-linux-gnueabihf minify
 ```
 
-Configure apk repo, add main and community channels.
+2. The Alpine ARM root, fetched by the host `apk-tools` into a directory tree
+
 ```
-# echo http://dl-cdn.alpinelinux.org/alpine/v3.20/main | sudo tee alpine-root/etc/apk/repositories
-# echo http://dl-cdn.alpinelinux.org/alpine/v3.20/community | sudo tee -a alpine-root/etc/apk/repositories
+# tools/alpine-sysroot.sh $HOME/alpine/alpine-root
 ```
 
-3. Get into the virtual enviroment, *This command will be used next time after you exist from the virtual enviroment*
+Re-running it after changing `tools/alpine-sysroot.sh`'s package list just
+installs the difference. `alpine_url` and `alpine_release` select another mirror
+or Alpine release.
+
+3. Configure and build
+
 ```
-sudo chroot alpine-root /bin/sh --login
+# git submodule update --init --recursive
+# cmake -S . -B build \
+    -DALPINE_ROOT=$HOME/alpine/alpine-root \
+    -DCMAKE_TOOLCHAIN_FILE=$PWD/tools/cmake/arm-musl-toolchain.cmake \
+    -DCMAKE_BUILD_TYPE=Release
+# cmake --build build --parallel
 ```
 
-run the following commands to install the build tools
+`build/websdr.bin` is a 32-bit ARM EABI5 PIE that uses
+`/lib/ld-musl-armhf.so.1`, and the HFDL children (`liquid-dsp`, `libacars`,
+`libfec`) are compiled for ARM too. `ENABLE_HDFL` defaults to ON; turn it off for
+a faster build when HFDL is unrelated to the change.
+
+The host (x86) build uses clang by default as well, so both build paths run the
+same compiler. Pass `CC=...`, `-DCMAKE_C_COMPILER=...`, or a
+`-DCMAKE_TOOLCHAIN_FILE=` to choose differently.
+
+`-fsingle-precision-constant` and `-mvectorize-with-neon-quad` are GCC options
+with no clang equivalent, so they are applied only to a GCC build. Record which
+compiler produced a `websdr.bin` before deploying it or comparing receiver
+behaviour.
+
+4. Unit tests for ARM
+
+Add `-DKIWI_TESTS=ON` to build the unit tests for the target as well. They are
+ARM programs, so running them on the host does need qemu; the loader prefix lets
+the registered binfmt handler find musl:
+
 ```
-# apk update
-# apk add openssh-server wpa_supplicant git dhcpcd dnsmasq u-boot-tools hostapd iptables avahi dbus chrony gpsd curl-dev htop frp jq libunwind zlib noip2 noip2-openrc netpbm musl-dev linux-headers g++ gcc cmake make minify fftw-dev fdk-aac-dev pkgconf perl gpsd-dev libunwind-dev zlib-dev sqlite-dev sqlite-static libconfig-static libconfig-dev patch automake autoconf
+QEMU_LD_PREFIX=$HOME/alpine/alpine-root ctest --test-dir build -E "native_"
 ```
 
-4. Inside the virtual enviroment, it is like a normal linux. You can use git to enlist the code, update submodules and use cmake to build the binary.
-```
-# cd /root
-# git clone https://github.com/raspsdr/server
-# cd server
-# git submodule update --init
-# mkdir build
-# cd build
-# cmake ..
-# cmake --build .
-```
+Or run them on a receiver.
 
-5. Use the compiled binary websdr.bin to replace the one in the root of your TF card.
+5. Deploy
+
+Use the compiled binary websdr.bin to replace the one in the root of your TF card.
    When `ENABLE_ACARS=ON`, also install `build/acarsdec` as
    `/media/mmcblk0p1/acarsdec` and make it executable. The server feeds this
    audio-only decoder raw 12 kHz mono PCM. The bundled frontend links directly
@@ -78,44 +87,6 @@ run the following commands to install the build tools
    AIS 1 at 161.975 MHz or AIS 2 at 162.025 MHz.
 
 6. Happy hack
-
-## Cross-compile on the host, without qemu
-
-Once the Alpine ARM root created above exists, the ARM binary can be produced
-without entering the chroot. The host clang generates the code, the host cross
-binutils link it, and every header, library and startup object is read from the
-Alpine root, so no target program is executed by the build:
-
-```
-# sudo apt install clang binutils-arm-linux-gnueabihf
-
-cmake -S . -B build-arm \
-    -DALPINE_ROOT=$HOME/alpine/alpine-root \
-    -DCMAKE_TOOLCHAIN_FILE=$PWD/tools/cmake/arm-musl-toolchain.cmake \
-    -DCMAKE_BUILD_TYPE=Release
-cmake --build build-arm --parallel
-```
-
-The host build uses clang by default as well, so both builds of the source tree
-use the same compiler. Pass `CC=...`, `-DCMAKE_C_COMPILER=...`, or a
-`-DCMAKE_TOOLCHAIN_FILE=` to choose differently.
-
-`build-arm/websdr.bin` is again a 32-bit ARM EABI5 PIE that uses
-`/lib/ld-musl-armhf.so.1`, and the HFDL children (`liquid-dsp`, `libacars`,
-`libfec`) are compiled for ARM too.
-
-Add `-DKIWI_TESTS=ON` to build the unit tests for ARM as well. They are ARM
-programs, so running them on the host does need qemu; the loader prefix makes the
-registered binfmt handler find musl:
-
-```
-QEMU_LD_PREFIX=$HOME/alpine/alpine-root ctest --test-dir build-arm -E "native_"
-```
-
-`-fsingle-precision-constant` and `-mvectorize-with-neon-quad` are GCC options
-with no clang equivalent, so they are applied only to a GCC build. That makes the
-chroot and the cross build different code generators; record which one produced a
-`websdr.bin` before deploying it or comparing receiver behaviour.
 
 ## Native browser harness
 
@@ -129,6 +100,9 @@ Install the browser test dependency and Chromium once:
 npm install
 npx playwright install chromium
 ```
+
+`npm test` then runs the JavaScript extension tests and the native browser
+harness, which builds the harness, runs CTest and drives the UI in Chromium.
 
 Run the complete build and browser smoke test:
 

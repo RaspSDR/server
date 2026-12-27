@@ -11,16 +11,17 @@ Treat ARM/Alpine behavior as authoritative.
 ## Target constraints
 
 - Build production artifacts for ARMv7-A hard-float, Cortex-A9, and NEON.
-- Build the ARM target on the host with clang and `tools/cmake/
-  arm-musl-toolchain.cmake`; that needs no qemu. Building inside the Alpine
-  chroot is the alternative and uses Alpine GCC. `-fsingle-precision-constant`
-  and `-mvectorize-with-neon-quad` are GCC-only, so state which build produced a
+- Build the ARM target on the host with clang through
+  `tools/cmake/arm-musl-toolchain.cmake`, using an Alpine ARMv7 musl root as the
+  sysroot. No target program runs during a build, so no qemu is involved.
+- `-fsingle-precision-constant` and `-mvectorize-with-neon-quad` are GCC-only and
+  are applied only when the compiler is GNU. State which compiler produced a
   `websdr.bin` before deploying it or comparing behaviour.
 - The post-build `objcopy` and `strip` processing needs GNU binutils for the
-  target. In a cross build they come from `binutils-arm-linux-gnueabihf` on the
-  host; the copies inside the Alpine root are ARM programs.
-- Build and link in an Alpine ARM environment. Do not assume glibc behavior or
-  validate a release only on x86.
+  target, from `binutils-arm-linux-gnueabihf` on the host. The copies inside the
+  Alpine root are ARM programs, which would put qemu back into the build.
+- Headers, libraries and crt objects come from the Alpine ARM root, not from the
+  host glibc. Do not assume glibc behavior or validate a release only on x86.
 - The expected executable is `websdr.bin`, an ARM EABI5 binary using
   `/lib/ld-musl-armhf.so.1`.
 - Keep the Zynq hardware path enabled. `main.cpp` selects
@@ -66,10 +67,10 @@ Treat ARM/Alpine behavior as authoritative.
   (`native_mqtt`, `native_update`) need `NATIVE_HARNESS=ON`.
   `tests/native_browser_smoke.js` drives the native server through a real
   headless browser.
-- `tools/`: scripts for creating and entering the QEMU-backed Alpine ARM
-  chroot. `tools/test-native-browser.sh` builds and runs the native browser
-  harness. `tools/cmake/arm-musl-toolchain.cmake` cross-compiles the ARM target
-  on the host without qemu.
+- `tools/`: `tools/alpine-sysroot.sh` fetches the Alpine ARM root the target
+  build links against, `tools/cmake/arm-musl-toolchain.cmake` is the ARM
+  cross-compile toolchain, and `tools/test-native-browser.sh` and
+  `tools/test-native-update.sh` build and drive the native browser harness.
 - `build/`: generated output. Never hand-edit or commit generated files from
   this directory.
 
@@ -81,34 +82,35 @@ Initialize submodules before the first build:
 git submodule update --init --recursive
 ```
 
-The development setup is an Alpine ARMv7 root filesystem, used either as a
-chroot executed through `qemu-arm-static` or, for the default ARM build, as the
-sysroot of the host cross-compile described under "Host cross-compile". The
-chroot is only needed to run ARM programs or to build with Alpine GCC.
-`tools/setup.sh` creates the Alpine root and installs the required packages;
-`tools/run.sh` bind-mounts related trees and enters the chroot. These scripts
-require root privileges and should be reviewed before running because they
-create mounts and modify a chroot.
+Create the Alpine ARMv7 musl root the target build links against with:
 
-Core Alpine build dependencies include GCC/G++, CMake, make, pkgconf,
-musl-dev, linux-headers, FFTW, zlib, GPSD, libunwind, SQLite, libconfig,
-libcurl, OpenSSL, FDK-AAC development files, Perl, and `minify`. HFDL also
-uses autotools and builds external dependencies.
+```sh
+tools/alpine-sysroot.sh $HOME/alpine/alpine-root
+```
 
-Do not leave a second copy of, or a bind mount of, this checkout inside the tree
-(for example a chroot mountpoint such as `alpine-root/root/ZynqSDR` under the
-source root). CMake globs first-party sources recursively, so a duplicate
-`main.cpp` makes the link fail with multiple definitions.
+It uses the host `apk-tools` with `--arch=armhf`, so no target program is
+executed: it needs no qemu, no chroot and no root privileges. The package list
+it installs (musl-dev, linux-headers, GCC/G++ for the Alpine triple, FFTW,
+zlib, GPSD, libunwind, SQLite, libconfig, libcurl, OpenSSL, FDK-AAC development
+files, Perl and the autotools HFDL drives) is in the script; HFDL downloads and
+builds its own external projects during the build.
+
+Host packages for a cross build are clang, CMake, make, and
+`binutils-arm-linux-gnueabihf`. Release builds also minify web assets, so the
+host needs `minify`.
+
+Do not leave a second copy of this checkout inside the source tree. CMake globs
+first-party sources recursively, so a duplicate `main.cpp` makes the link fail
+with multiple definitions.
 
 ### Host cross-compile
 
-`tools/cmake/arm-musl-toolchain.cmake` builds the same ARM/musl target without a
-chroot: the host clang generates the code, host binutils link it, and every
-header, library and crt object is taken from the Alpine ARM root. No target
-binary is executed by the build, so qemu is not involved in compiling.
+`tools/cmake/arm-musl-toolchain.cmake` builds the ARM/musl target on the host:
+clang generates the code, host binutils link it, and every header, library and
+crt object is taken from the Alpine ARM root. No target binary is executed by
+the build, so qemu is not involved in compiling.
 
 ```sh
-sudo apt install clang binutils-arm-linux-gnueabihf
 cmake -S . -B build-arm \
     -DALPINE_ROOT=$HOME/alpine/alpine-root \
     -DCMAKE_TOOLCHAIN_FILE=$PWD/tools/cmake/arm-musl-toolchain.cmake \
@@ -117,17 +119,12 @@ cmake --build build-arm --parallel
 ```
 
 `ALPINE_ROOT` may also be given as an environment variable, and the toolchain
-fails if the root does not look like an Alpine ARM hard-float one. The linker and
-binutils must be host programs: the ones inside the Alpine root are ARM binaries,
-which would put qemu back into the build. `externals/dumphfdl` passes its
-ExternalProject children (`liquid-dsp`, `libacars`) the same toolchain, so HFDL
-cross-compiles too.
+fails if the root does not look like an Alpine ARM hard-float one.
+`externals/dumphfdl` passes its ExternalProject children (`liquid-dsp`,
+`libacars`) the same toolchain, so HFDL cross-compiles too. Build-time tools
+that CMake has to run, such as `eibi_proc`, are compiled for the host.
 
-`-fsingle-precision-constant` and `-mvectorize-with-neon-quad` are GCC-only and
-are applied only when the compiler is GNU, so a chroot build and a cross build
-are not the same code generator. The cross build is what produces the
-`websdr.bin` used for deployment testing here; use the chroot build when a
-GCC-generated binary is specifically required. Run the ARM unit tests with:
+Run the ARM unit tests with:
 
 ```sh
 QEMU_LD_PREFIX=$HOME/alpine/alpine-root ctest --test-dir build-arm -E "native_"
@@ -147,8 +144,8 @@ cmake -S . -B build -DALPINE_ROOT=$HOME/alpine/alpine-root \
 cmake --build build --parallel
 ```
 
-The same commands work inside the Alpine ARMv7 chroot if the
-`-DALPINE_ROOT=`/`-DCMAKE_TOOLCHAIN_FILE=` options are left out.
+`build/websdr.bin` is the target binary, and the generated `build/websdr.dbg`
+holds the symbols stripped out of it.
 
 For a faster build when HFDL is unrelated to the change:
 
@@ -210,10 +207,11 @@ npm install
 npx playwright install chromium
 ```
 
-Run the complete native build and browser smoke test:
+Run the complete host regression (`test:js` plus the browser harness, which
+also runs CTest):
 
 ```sh
-npm run test:native-browser
+npm test
 ```
 
 The script uses all CPUs reported by `nproc`, starts `websdr.bin`, checks the
@@ -292,29 +290,19 @@ users are connected before interrupting the production service:
 curl -fsS http://web-888.local:8073/status
 ```
 
-Build the ARM release using the host Alpine environment, then verify the
-artifact before deployment:
-
-```sh
-sudo ~/alpine/build
-file build/websdr.bin
-sha256sum build/websdr.bin
-```
-
-The build script writes the target binary to `build/websdr.bin` in this
-checkout. The equivalent without entering the chroot, and without running any
-target program, is the host cross-compile into the same directory:
+Build the ARM release on the host and verify the artifact before deployment:
 
 ```sh
 cmake -S . -B build -DALPINE_ROOT=$HOME/alpine/alpine-root \
     -DCMAKE_TOOLCHAIN_FILE=$PWD/tools/cmake/arm-musl-toolchain.cmake \
     -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
+file build/websdr.bin
+sha256sum build/websdr.bin
 ```
 
 The `file` output must identify a 32-bit ARM EABI5 executable using
-`/lib/ld-musl-armhf.so.1`. Record which of the two builds produced the binary;
-the chroot build uses GCC and applies the GCC-only flags listed above.
+`/lib/ld-musl-armhf.so.1`, and the build must not execute any target program.
 
 The target has limited storage and `/root` is a RAM disk. Do not retain,
 rename, or copy the installed `/root/websdr.bin` as a backup on the board.

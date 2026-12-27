@@ -406,6 +406,11 @@ the existing `known_hosts` entry merely to continue a test.
   smoke test with `npm run test:native-browser` before committing the change.
 - Do not modify vendored or submodule code unless the task specifically
   requires it. Keep such changes isolated from first-party changes.
+- When a submodule change is required, push it to that repository's remote
+  before committing the superproject pointer. CI checks submodules out from
+  their remotes, and a gitlink that only exists locally fails the run during
+  checkout. `git submodule status --recursive` matches the remote only after
+  the push.
 - Do not commit binaries, debug symbols, generated configuration, downloaded
   schedules, or other contents of `build/`.
 

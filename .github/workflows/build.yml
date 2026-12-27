@@ -34,8 +34,21 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
 
+      # the runner log needs repository access to read, so name the failed
+      # tests in the check itself: the CTest failure summary and, when CTest
+      # was not the problem, the first exception from the browser harness
       - name: Build and verify native host harness
-        run: npm test
+        run: |
+          npm test 2>&1 | tee harness.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != 0 ]; then
+              failed=$(sed -n '/The following tests FAILED:/,/Errors while running CTest/p' harness.log |
+                  sed -n 's/^[[:space:]]*[0-9][0-9]*[[:space:]]*-[[:space:]]*\(.*\)$/\1/p' |
+                  tr -d ' \t' | paste -sd ';' -)
+              thrown=$(grep -m1 -E '^(Error|AssertionError):' harness.log | cut -c1-400 || true)
+              echo "::error::native harness exit $status; ctest: ${failed:-none}; first: ${thrown:-build or startup}"
+          fi
+          exit $status
 
   # the target binary: compiled for ARMv7/musl on the host, against the Alpine
   # root, without a chroot and without executing any target program

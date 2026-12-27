@@ -1916,37 +1916,35 @@ function fetchJson(url) {
         });
         await clickAdminNav('id-nav-update');
         await adminPage.waitForSelector('.id-update-primary-action', { state: 'attached' });
-        const fixtureAction = adminPage.locator('.id-update-primary-action');
-        const fixtureProgress = adminPage.locator('.id-update-progress');
-        await adminPage.evaluate(() => update_channel_cb('adm.update_channel', 0, false));
-        const fixtureCheckStart = {
-            label: (await fixtureAction.textContent()).trim(),
-            disabled: await fixtureAction.isDisabled(),
-            progressVisible: await fixtureProgress.evaluate(element =>
-                getComputedStyle(element).display !== 'none')
-        };
+        // the fixture API answers on loopback, so the state has to be read by the
+        // same evaluate that triggers the transition. Separate round trips let a
+        // server reply land between the label and the progress read, which reports
+        // a label from before the check completed and progress from after it.
+        const sampleUpdatePanel = trigger => adminPage.evaluate(action => {
+            if (action === 'channel')
+                update_channel_cb('adm.update_channel', 0, false);
+            else if (action === 'primary')
+                update_primary_cb();
+            const button = document.querySelector('.id-update-primary-action');
+            return {
+                label: button.textContent.trim(),
+                disabled: button.disabled,
+                progressVisible:
+                    getComputedStyle(document.querySelector('.id-update-progress')).display !== 'none',
+                release: document.querySelector('.id-update-result').textContent
+            };
+        }, trigger);
+        const fixtureCheckStart = await sampleUpdatePanel('channel');
         await adminPage.waitForFunction(() => {
             const action = document.querySelector('.id-update-primary-action');
             return action.textContent.trim() === 'Install' && !action.disabled;
         }, null, { timeout: 30000 });
-        const fixtureCheck = {
-            label: (await fixtureAction.textContent()).trim(),
-            release: await adminPage.locator('.id-update-result').textContent()
-        };
-        await adminPage.evaluate(() => update_primary_cb());
-        const fixtureInstallStart = {
-            label: (await fixtureAction.textContent()).trim(),
-            disabled: await fixtureAction.isDisabled(),
-            progressVisible: await fixtureProgress.evaluate(element =>
-                getComputedStyle(element).display !== 'none')
-        };
+        const fixtureCheck = await sampleUpdatePanel('');
+        const fixtureInstallStart = await sampleUpdatePanel('primary');
         await adminPage.waitForFunction(() =>
             document.querySelector('.id-update-primary-action').textContent.trim() === 'Restart',
             null, { timeout: 30000 });
-        const fixtureInstall = {
-            label: (await fixtureAction.textContent()).trim(),
-            result: await adminPage.locator('.id-update-result').textContent()
-        };
+        const fixtureInstall = await sampleUpdatePanel('');
         const updateFixtureRoot = process.env.WEBSDR_UPDATE_ROOT;
         const updateFixtureUrl = process.env.WEBSDR_UPDATE_FIXTURE_URL;
         if (!updateFixtureRoot || !updateFixtureUrl)
@@ -2987,7 +2985,7 @@ function fetchJson(url) {
             !fixtureUpdate.installStart.disabled ||
             fixtureUpdate.installStart.progressVisible ||
             fixtureUpdate.install.label !== 'Restart' ||
-            !fixtureUpdate.install.result.includes('Fixture release') ||
+            !fixtureUpdate.install.release.includes('Fixture release') ||
             fixtureUpdate.stats.latest !== 2 ||
             fixtureUpdate.stats.primary !== 3 ||
             fixtureUpdate.stats.mirror !== 1 ||

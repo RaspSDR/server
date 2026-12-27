@@ -6,6 +6,16 @@
 #include <string.h>
 #include "test_assert.h"
 
+// The adapter has to produce the same PCM as the C reference it wraps. That is
+// bit exact in the production build, where GCC applies -fsingle-precision-constant
+// to both paths; clang has no equivalent, so unsuffixed constants become double
+// there and the two can land on opposite sides of an int16 truncation.
+#if defined(__clang__)
+    #define NR_LSB_TOLERANCE 1
+#else
+    #define NR_LSB_TOLERANCE 0
+#endif
+
 static int16_t pcm[SUPER_NR_HOP], input[SUPER_NR_HOP];
 static super_nr reference;
 
@@ -35,7 +45,7 @@ int main()
                 for (int i = 0; i < SUPER_NR_HOP; i++) {
                     int16_t expected = block[i] >= 32767 ? 32767 :
                         block[i] <= -32768 ? -32768 : (int16_t) block[i];
-                    REQUIRE(pcm[i] == expected);
+                    REQUIRE(abs((int) pcm[i] - (int) expected) <= NR_LSB_TOLERANCE);
                     difference += fabs((double) pcm[i] - input[i]);
                     energy[level] += (double) pcm[i] * pcm[i];
                 }
@@ -62,7 +72,7 @@ int main()
                     float scaled = block[i] * gain;
                     int16_t expected = scaled >= 32767 ? 32767 :
                         scaled <= -32768 ? -32768 : (int16_t) scaled;
-                    REQUIRE(pcm[i] == expected);
+                    REQUIRE(abs((int) pcm[i] - (int) expected) <= NR_LSB_TOLERANCE);
                     clipped |= scaled >= 32767 || scaled <= -32768;
                 }
             }

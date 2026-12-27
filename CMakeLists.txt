@@ -1,4 +1,24 @@
 cmake_minimum_required(VERSION 3.13)
+
+# Host (x86) builds use clang, so that the host and the ARM cross build in
+# tools/cmake/arm-musl-toolchain.cmake are compiled by the same compiler. The
+# compiler has to be selected before project(). This leaves alone a build that
+# already chose one (CMAKE_TOOLCHAIN_FILE, -DCMAKE_C_COMPILER or a CC in the
+# environment) and the production build inside the Alpine ARM chroot, which uses
+# Alpine GCC.
+if(NOT CMAKE_TOOLCHAIN_FILE AND NOT CMAKE_C_COMPILER AND NOT DEFINED ENV{CC}
+        AND NOT CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(arm|aarch64)")
+    find_program(KIWI_HOST_CLANG NAMES clang)
+    find_program(KIWI_HOST_CLANGXX NAMES clang++)
+    if(KIWI_HOST_CLANG AND KIWI_HOST_CLANGXX)
+        message(STATUS "Using clang for the host build: ${KIWI_HOST_CLANG}")
+        set(CMAKE_C_COMPILER "${KIWI_HOST_CLANG}" CACHE FILEPATH "host C compiler")
+        set(CMAKE_CXX_COMPILER "${KIWI_HOST_CLANGXX}" CACHE FILEPATH "host C++ compiler")
+    else()
+        message(STATUS "clang not found, falling back to the default host compiler")
+    endif()
+endif()
+
 project(RaspSDR)
 
 include(ExternalProject)
@@ -63,7 +83,11 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm" OR CMAKE_SYSTEM_PROCESSOR MATCHES "aarch
         __ARM_NEON
     )
 else()
-    set(PLATFORM_FLAGS -ffast-math)
+    # GCC defines _GNU_SOURCE itself when compiling C++, and treats an undeclared
+    # function as a warning, so the host sources that use GNU library extensions
+    # (qsort_r in extensions/FT8/ft8_lib) build either way. clang does neither,
+    # so the host build has to ask for the GNU interfaces explicitly.
+    set(PLATFORM_FLAGS -ffast-math -D_GNU_SOURCE)
     set(ENABLE_HDFL OFF)
     SET(EMULATOR ON)
 endif()

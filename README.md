@@ -10,7 +10,10 @@ This code is forked from KiwiSDR project.
 1. Use hardware GPS instead of Software Defined GPS receiver
 1. Use PPS signal to tune ADC clock.
 1. Disable ToDA extention for now
-1. Use CMake as build system instead of Makefile, gcc as compiler instead of clang.
+1. Use CMake as build system instead of Makefile. The ARM binary is built on the
+   host with clang, using the Alpine root as a sysroot and without running target
+   code under qemu; building it inside the Alpine root with GCC is still supported.
+   The host (x86) build also uses clang.
 
 ## Setup a build enviorment by qemu
 
@@ -93,6 +96,10 @@ cmake -S . -B build-arm \
 cmake --build build-arm --parallel
 ```
 
+The host build uses clang by default as well, so both builds of the source tree
+use the same compiler. Pass `CC=...`, `-DCMAKE_C_COMPILER=...`, or a
+`-DCMAKE_TOOLCHAIN_FILE=` to choose differently.
+
 `build-arm/websdr.bin` is again a 32-bit ARM EABI5 PIE that uses
 `/lib/ld-musl-armhf.so.1`, and the HFDL children (`liquid-dsp`, `libacars`,
 `libfec`) are compiled for ARM too.
@@ -105,11 +112,10 @@ registered binfmt handler find musl:
 QEMU_LD_PREFIX=$HOME/alpine/alpine-root ctest --test-dir build-arm -E "native_"
 ```
 
-The binary that is deployed to a receiver should still come from the chroot GCC
-build. `-fsingle-precision-constant` and `-mvectorize-with-neon-quad` are GCC
-options with no clang equivalent, so they are only applied to GCC builds and the
-cross-compiled code is not identical to the production one. Use the host cross
-build to compile the ARM code path and to run the ARM regressions quickly.
+`-fsingle-precision-constant` and `-mvectorize-with-neon-quad` are GCC options
+with no clang equivalent, so they are applied only to a GCC build. That makes the
+chroot and the cross build different code generators; record which one produced a
+`websdr.bin` before deploying it or comparing receiver behaviour.
 
 ## Native browser harness
 

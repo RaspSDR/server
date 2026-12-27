@@ -20,7 +20,7 @@ jobs:
       - name: Install native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build libconfig++-dev \
+          sudo apt-get install -y build-essential clang cmake ninja-build libconfig++-dev \
             libfftw3-dev zlib1g-dev libfdk-aac-dev libgps-dev libunwind-dev \
             libsqlite3-dev libcurl4-openssl-dev libssl-dev libcrypt-dev minify
 
@@ -44,7 +44,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build libconfig++-dev \
+          sudo apt-get install -y build-essential clang cmake ninja-build libconfig++-dev \
             libfftw3-dev zlib1g-dev libfdk-aac-dev libgps-dev libunwind-dev \
             libsqlite3-dev libcurl4-openssl-dev libssl-dev libcrypt-dev minify
 

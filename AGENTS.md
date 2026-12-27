@@ -281,6 +281,23 @@ FPGA loading, `/dev/zynqsdr` I/O, PPS timing, ADC clock tuning, real-time DSP,
 or receiver concurrency. A successful native browser-harness run is not
 production or device validation.
 
+### Continuous integration
+
+`.github/workflows/build.yml` runs two jobs on every push, and both are the
+commands above:
+
+- `native-host-verification` runs `npm test`: the JavaScript tests, then the
+  native browser harness, which builds the harness and runs CTest.
+- `arm-target-build` provisions the Alpine root with
+  `tools/alpine-sysroot.sh` (cached by that script's hash), cross compiles
+  `Release` with `ENABLE_HDFL=ON` and `KIWI_TESTS=ON`, checks that
+  `build-arm/websdr.bin` is an ARM EABI5 PIE with the musl hard-float
+  interpreter, and runs the non-harness CTest subset through qemu-user with
+  `QEMU_LD_PREFIX`. No target program is executed by the build itself.
+
+This workflow is the only automatic check of the cross build, so update it
+together with the build and test documentation when either changes.
+
 ### WEB-888 hardware validation
 
 The development receiver is reachable as `root@web-888.local`. Check that no

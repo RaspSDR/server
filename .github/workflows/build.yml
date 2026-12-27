@@ -30,10 +30,15 @@ jobs:
           npx playwright install --with-deps chromium
 
       - name: Build and verify native host harness
-        run: npm run test:regression
+        run: npm test
 
-  production-source-release-build:
+  # the target binary: compiled for ARMv7/musl on the host, against the Alpine
+  # root, without a chroot and without executing any target program
+  arm-target-build:
     runs-on: ubuntu-latest
+
+    env:
+      ALPINE_ROOT: ${{ github.workspace }}/alpine-root
 
     steps:
       - name: Checkout code
@@ -41,14 +46,51 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install build dependencies
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install cross build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang cmake ninja-build libconfig++-dev \
-            libfftw3-dev zlib1g-dev libfdk-aac-dev libgps-dev libunwind-dev \
-            libsqlite3-dev libcurl4-openssl-dev libssl-dev libcrypt-dev minify
+          sudo apt-get install -y clang cmake make binutils-arm-linux-gnueabihf minify
 
-      - name: Build production sources in Release mode
+      # a changed package list restores the previous root, and the script then
+      # installs only the difference
+      - name: Restore the Alpine ARM root
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ALPINE_ROOT }}
+          key: alpine-root-${{ hashFiles('tools/alpine-sysroot.sh') }}
+          restore-keys: alpine-root-
+
+      - name: Create the Alpine ARM root
+        run: tools/alpine-sysroot.sh "$ALPINE_ROOT"
+
+      - name: Cross compile the ARM release
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_HDFL=OFF
-          cmake --build build --parallel
+          cmake -S . -B build-arm \
+            -DALPINE_ROOT="$ALPINE_ROOT" \
+            -DCMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/tools/cmake/arm-musl-toolchain.cmake \
+            -DCMAKE_BUILD_TYPE=Release -DENABLE_HDFL=ON -DKIWI_TESTS=ON
+          cmake --build build-arm --parallel
+
+      - name: Check the target binary
+        run: |
+          file build-arm/websdr.bin
+          file build-arm/websdr.bin | grep -q 'ELF 32-bit LSB pie executable, ARM'
+          file build-arm/websdr.bin | grep -q 'ld-musl-armhf.so.1'
+
+      # the unit tests built here are ARM programs, so they run through qemu-user;
+      # the browser-harness tests need an x86 server and are covered by the job above
+      - name: Run the ARM unit tests
+        run: |
+          sudo apt-get install -y qemu-user-static
+          QEMU_LD_PREFIX="$ALPINE_ROOT" ctest --test-dir build-arm -E "native_" --output-on-failure
+
+      - name: Upload the target binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: websdr-arm
+          path: build-arm/websdr.bin

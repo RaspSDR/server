@@ -4,8 +4,8 @@ cmake_minimum_required(VERSION 3.13)
 # tools/cmake/arm-musl-toolchain.cmake are compiled by the same compiler. The
 # compiler has to be selected before project(). This leaves alone a build that
 # already chose one (CMAKE_TOOLCHAIN_FILE, -DCMAKE_C_COMPILER or a CC in the
-# environment) and the production build inside the Alpine ARM chroot, which uses
-# Alpine GCC.
+# environment) and a build running natively on an ARM host, which uses that
+# host's compiler.
 if(NOT CMAKE_TOOLCHAIN_FILE AND NOT CMAKE_C_COMPILER AND NOT DEFINED ENV{CC}
         AND NOT CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(arm|aarch64)")
     find_program(KIWI_HOST_CLANG NAMES clang)

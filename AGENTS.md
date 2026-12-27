@@ -147,10 +147,13 @@ cmake --build build --parallel
 `build/websdr.bin` is the target binary, and the generated `build/websdr.dbg`
 holds the symbols stripped out of it.
 
-For a faster build when HFDL is unrelated to the change:
+For a faster build when HFDL is unrelated to the change, keep the toolchain
+and only turn HFDL off:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_HDFL=OFF
+cmake -S . -B build -DALPINE_ROOT=$HOME/alpine/alpine-root \
+    -DCMAKE_TOOLCHAIN_FILE=$PWD/tools/cmake/arm-musl-toolchain.cmake \
+    -DCMAKE_BUILD_TYPE=Release -DENABLE_HDFL=OFF
 cmake --build build --parallel
 ```
 

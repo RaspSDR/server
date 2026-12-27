@@ -249,6 +249,20 @@ async function test(name, run) {
             assert.strictEqual((await statusAfter()).release_date, '2099-01-03');
             assertNotInstalled();
         });
+        await test('channel switch waits for a fragmented configuration save', async () => {
+            // a large configuration is sent to the server in pieces, so this is the
+            // deterministic version of the save that a channel change depends on
+            const padding = {};
+            for (let index = 0; index < 30; index++)
+                padding[`test_padding_${index}`] = 'x'.repeat(500);
+            await start({ config: { update_channel: false, ...padding } });
+            assert.strictEqual((await check()).release_date, '2099-01-01');
+            await page.evaluate(() => update_channel_cb('adm.update_channel', 0, false));
+            await waitFor(() => fixture.stats.requests.some(request =>
+                request.path === '/api/releases/latest'), 'waiting for Alpha channel recheck');
+            assert.strictEqual((await statusAfter()).release_date, '2099-01-03');
+            assertNotInstalled();
+        });
         await test('manual install works with Auto install off; Restart UI safely requests reboot', async () => {
             await start();
             await check();

@@ -278,6 +278,10 @@ registered with CTest when the tests are enabled):
 npm run test:js
 ```
 
+Tests such as `tests/test_update_channel_check.js` run the browser scripts in a
+Node `vm` context. Prefer that for client-side ordering and state changes a
+browser harness would reach only by chance.
+
 Hardware-sensitive changes require testing on a Zynq-7010 device with the
 matching kernel driver and FPGA bitstream. QEMU or x86 builds cannot validate
 FPGA loading, `/dev/zynqsdr` I/O, PPS timing, ADC clock tuning, real-time DSP,

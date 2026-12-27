@@ -80,7 +80,12 @@ function ext_send_cfg(cfg, s)
 
    var transaction_seq = cfg.seq;
    cfg.seq++;
-   
+
+   // Hold the lock for the whole transaction. The save can be delayed below while
+   // the socket buffer drains, and a following ext_send_after_cfg_save() must not
+   // overtake it. Counted so overlapping saves of one config are all covered.
+   cfg.lock++;
+
    w3_do_when_cond(
       function(seq) {
          var ba = ws.bufferedAmount? ('['+ ws.bufferedAmount +']') : '0';
@@ -88,7 +93,6 @@ function ext_send_cfg(cfg, s)
          if (ws.bufferedAmount != 0) return false;    // wait for buffer to drain
 
          if (len > extint.web_socket_fragmentation) {
-            cfg.lock = 1;     // lock if fragmented transfers are occurring
             ws.send(_send(seq, '_frag=', s.slice(0, extint.web_socket_fragmentation)));
             s = s.slice(extint.web_socket_fragmentation);
             len = s.length;
@@ -96,7 +100,7 @@ function ext_send_cfg(cfg, s)
             return false;
          } else {
             ws.send(_send(seq, '=', s.slice(0, extint.web_socket_fragmentation)));
-            cfg.lock = 0;
+            cfg.lock--;
             if (kiwi.log_cfg_save_seq)
                kiwi_debug(w3_sb('save_config:', seq +'-'+ cfg.name + tr, 'w'+ len, 'DONE'), /* syslog */ true);
             len = 0;
@@ -109,21 +113,27 @@ function ext_send_cfg(cfg, s)
    // REMINDER: w3_do_when_cond() returns immediately and not when the ws.send()s are done
 }
 
-// It's hard to do this any other way than a longish fixed delay because of recent
-// save cfg web socket write buffering changes (i.e. when we're called right after a cfg save
-// returns server may not have yet received and processed all the fragmented data).
+// True while any config save (cfg, dxcfg, adm) is still being handed to the socket.
+// The save a dependent SET depends on is not necessarily of the configuration the
+// caller names, so wait for all of them.
+function ext_cfg_saving()
+{
+   return kiwi.cfg.lock + kiwi.dxcfg.lock + kiwi.adm.lock;
+}
+
+// It's hard to do this any other way than a poll because of the save cfg web socket
+// write buffering (i.e. when we're called right after a cfg save returns the server may
+// not have yet received and processed all the fragmented data).
 function ext_send_after_cfg_save(msg, cfg_s)
 {
-   //setTimeout(function() { ext_send(msg); }, 1000);
-   //ext_send(msg);
-   
+   // cfg_s names the save the caller made and is used for the trace below; the wait
+   // covers every in-flight save so a caller cannot name the wrong one
    cfg_s = cfg_s || 'cfg';
-   var kiwi_cfg = kiwi[cfg_s];
    w3_do_when_cond(
       function() {
          if (kiwi.log_cfg_save_seq)
-         kiwi_debug('ext_send_after_cfg_save lock='+ kiwi_cfg.lock +' msg=<'+ msg +'>');
-         return (kiwi_cfg.lock == 0);
+         kiwi_debug('ext_send_after_cfg_save saving='+ ext_cfg_saving() +' cfg_s='+ cfg_s +' msg=<'+ msg +'>');
+         return !ext_cfg_saving();
       },
       function(msg) {
          ext_send(msg);

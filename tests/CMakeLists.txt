@@ -145,7 +145,8 @@ endif()
 find_program(NODE_COMMAND NAMES node)
 if(NODE_COMMAND)
     # browser-independent unit tests of the JavaScript shipped to clients
-    foreach(js_test test_ctc test_acars_parser test_extension_frequency_offsets test_ft8_fst4w_test)
+    foreach(js_test test_ctc test_acars_parser test_extension_frequency_offsets
+                      test_ft8_fst4w_test test_update_channel_check)
         add_test(
             NAME js_${js_test}
             COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/${js_test}.js

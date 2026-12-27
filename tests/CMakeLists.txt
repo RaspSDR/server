@@ -39,6 +39,17 @@ target_include_directories(test_fst4w_reporter PRIVATE
 target_link_libraries(test_fst4w_reporter PRIVATE ${CURL_LIBRARIES} pthread)
 add_test(NAME fst4w_reporter COMMAND test_fst4w_reporter)
 
+add_executable(test_ft8_osd
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_ft8_osd.cpp
+    "${UPSTREAM_DIR}/extensions/FT8/ft8_lib/ft8/osd.c"
+    "${UPSTREAM_DIR}/extensions/FT8/ft8_lib/ft8/ldpc.c"
+    "${UPSTREAM_DIR}/extensions/FT8/ft8_lib/ft8/crc.c"
+    "${UPSTREAM_DIR}/extensions/FT8/ft8_lib/ft8/constants.c"
+)
+target_include_directories(test_ft8_osd PRIVATE
+    "${UPSTREAM_DIR}/extensions/FT8/ft8_lib/ft8")
+add_test(NAME ft8_osd COMMAND test_ft8_osd)
+
 add_executable(test_cw_skimmer_replay
     ${CMAKE_CURRENT_SOURCE_DIR}/test_cw_skimmer_replay.cpp
 )

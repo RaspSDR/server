@@ -195,6 +195,19 @@ function fetchJson(url) {
         });
     }
 
+    // .ui-extension-panel is collapsed with a CSS transform transition, so a
+    // fixed delay can measure the panel while it is still moving
+    async function panelTransformSettled(targetPage) {
+        await targetPage.waitForFunction(() => {
+            const panel = document.getElementById('id-ext-controls');
+            const transform = getComputedStyle(panel).transform;
+            const moved = new DOMMatrixReadOnly(transform === 'none' ? '' : transform);
+            const height = panel.getBoundingClientRect().height;
+            const target = panel.classList.contains('ui-extension-collapsed') ? height : 0;
+            return Math.abs(moved.m42 - target) < 0.5;
+        }, null, { timeout: 5000 });
+    }
+
     async function extensionLayoutState(targetPage, name, viewport) {
         const markers = {
             CW_decoder: '.id-cw-controls',
@@ -292,10 +305,10 @@ function fetchJson(url) {
         });
         const collapse = { expanded: await collapseSnapshot() };
         await targetPage.locator('#id-ext-controls-collapse-btn').click();
-        await targetPage.waitForTimeout(250);
+        await panelTransformSettled(targetPage);
         collapse.collapsed = await collapseSnapshot();
         await targetPage.locator('#id-ext-controls-collapse-btn').click();
-        await targetPage.waitForTimeout(250);
+        await panelTransformSettled(targetPage);
         collapse.restored = await collapseSnapshot();
 
         const layout = await targetPage.evaluate(extensionName => {
@@ -1308,7 +1321,7 @@ function fetchJson(url) {
             };
         });
         await page.locator('#id-ext-controls-collapse-btn').click();
-        await page.waitForTimeout(250);
+        await panelTransformSettled(page);
         const faxCollapse = {
             collapsed: await page.evaluate(() => {
                 const panel = document.getElementById('id-ext-controls');
@@ -1381,7 +1394,7 @@ function fetchJson(url) {
             !!document.querySelector('.id-drm-controls, .id-drm-panel-container'));
         await page.waitForTimeout(1000);
         await page.locator('#id-ext-controls-collapse-btn').click();
-        await page.waitForTimeout(250);
+        await panelTransformSettled(page);
         const drmPanelControls = {
             collapsed: await page.evaluate(() => ({
                 state: extint.panel_collapsed,
@@ -1392,7 +1405,7 @@ function fetchJson(url) {
             }))
         };
         await page.locator('#id-ext-controls-collapse-btn').click();
-        await page.waitForTimeout(250);
+        await panelTransformSettled(page);
         await page.locator('#id-ext-controls-close').click();
         await page.waitForTimeout(100);
         drmPanelControls.closed = await page.evaluate(() => ({

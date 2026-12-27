@@ -1,0 +1,160 @@
+#
+# Standalone tests, registered with CTest.
+#
+# Everything here compiles the receiver or extension sources on its own instead
+# of linking websdr.bin, so the same tests can run on the ARM target
+# (-DKIWI_TESTS=ON). native_mqtt and native_update are the exception: they drive
+# the browser-harness binary and are only added for a NATIVE_HARNESS build.
+#
+
+# keep the executables in the top build directory, where the documentation and
+# the corpus scorer scripts expect them
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+add_executable(test_super_nr ${CMAKE_CURRENT_SOURCE_DIR}/test_super_nr.c
+    "${UPSTREAM_DIR}/rx/super_nr/super_nr.c")
+target_include_directories(test_super_nr PRIVATE
+    "${UPSTREAM_DIR}/rx/super_nr" ${FFTW3_INCLUDE_DIRS})
+target_compile_options(test_super_nr PRIVATE -fno-fast-math -ffp-contract=off)
+target_link_libraries(test_super_nr PRIVATE libfftw3f.a m)
+add_test(NAME super_nr COMMAND test_super_nr)
+
+add_executable(test_super_nr_audio ${CMAKE_CURRENT_SOURCE_DIR}/test_super_nr_audio.cpp ${SUPER_NR_SOURCES})
+target_include_directories(test_super_nr_audio PRIVATE
+    "${UPSTREAM_DIR}/rx/super_nr" ${FFTW3_INCLUDE_DIRS})
+target_compile_options(test_super_nr_audio PRIVATE -fno-fast-math -ffp-contract=off)
+target_link_libraries(test_super_nr_audio PRIVATE libfftw3f.a m)
+add_test(NAME super_nr_audio COMMAND test_super_nr_audio)
+add_executable(test_airband_si5351
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_airband_si5351.cpp
+    "${UPSTREAM_DIR}/si5351/si5351.cpp"
+)
+target_include_directories(test_airband_si5351 PRIVATE "${UPSTREAM_DIR}")
+add_test(NAME airband_si5351 COMMAND test_airband_si5351)
+
+add_executable(test_fst4w_reporter ${CMAKE_CURRENT_SOURCE_DIR}/test_fst4w_reporter.cpp
+    "${UPSTREAM_DIR}/extensions/FT8/FST4WReporter.cpp")
+target_include_directories(test_fst4w_reporter PRIVATE
+    "${UPSTREAM_DIR}/extensions/FT8" ${CURL_INCLUDE_DIRS})
+target_link_libraries(test_fst4w_reporter PRIVATE ${CURL_LIBRARIES} pthread)
+add_test(NAME fst4w_reporter COMMAND test_fst4w_reporter)
+
+add_executable(test_cw_skimmer_replay
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_cw_skimmer_replay.cpp
+)
+target_include_directories(test_cw_skimmer_replay PRIVATE
+    "${UPSTREAM_DIR}"
+    ${FFTW3_INCLUDE_DIRS}
+)
+target_link_libraries(test_cw_skimmer_replay PRIVATE libfftw3f.a)
+add_test(
+    NAME cw_skimmer_replay
+    COMMAND test_cw_skimmer_replay
+        "${UPSTREAM_DIR}/unix_env/kiwi.config/samples/CW.test.au"
+)
+add_executable(test_nr_spectral ${CMAKE_CURRENT_SOURCE_DIR}/test_nr_spectral.cpp
+    "${UPSTREAM_DIR}/rx/Teensy/NR_spectral.cpp")
+target_include_directories(test_nr_spectral PRIVATE ${KIWI_INCLUDE_DIRS} ${FFTW3_INCLUDE_DIRS})
+target_link_libraries(test_nr_spectral PRIVATE libfftw3f.a m)
+add_test(NAME nr_spectral COMMAND test_nr_spectral)
+
+add_executable(test_rx_dsp ${CMAKE_CURRENT_SOURCE_DIR}/test_rx_dsp.cpp
+    "${UPSTREAM_DIR}/rx/CuteSDR/fir.cpp"
+    "${UPSTREAM_DIR}/rx/CuteSDR/iir.cpp"
+    "${UPSTREAM_DIR}/rx/kiwi/lms.cpp")
+target_include_directories(test_rx_dsp PRIVATE ${KIWI_INCLUDE_DIRS} ${FFTW3_INCLUDE_DIRS})
+add_test(NAME rx_dsp COMMAND test_rx_dsp)
+
+add_executable(test_update_release ${CMAKE_CURRENT_SOURCE_DIR}/test_update_release.cpp
+    "${UPSTREAM_DIR}/net/update_release.cpp"
+    "${UPSTREAM_DIR}/init/jsmn_ext.cpp")
+target_include_directories(test_update_release PRIVATE
+    "${UPSTREAM_DIR}"
+    "${UPSTREAM_DIR}/net"
+    "${UPSTREAM_DIR}/init"
+    "${UPSTREAM_DIR}/pkgs/jsmn"
+)
+add_test(NAME update_release COMMAND test_update_release)
+
+add_executable(test_wspr_codec
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_wspr_codec.cpp
+    "${UPSTREAM_DIR}/extensions/wspr/wspr_message.cpp"
+)
+target_include_directories(test_wspr_codec PRIVATE
+    "${UPSTREAM_DIR}"
+    "${UPSTREAM_DIR}/zynq"
+    "${UPSTREAM_DIR}/support"
+    "${UPSTREAM_DIR}/init"
+    "${UPSTREAM_DIR}/rx"
+    "${UPSTREAM_DIR}/rx/CuteSDR"
+    "${UPSTREAM_DIR}/net"
+    "${UPSTREAM_DIR}/extensions"
+    "${UPSTREAM_DIR}/extensions/wspr"
+    "${UPSTREAM_DIR}/pkgs/jsmn"
+)
+add_test(NAME wspr_codec COMMAND test_wspr_codec)
+
+add_executable(test_bayes_hsmm
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_bayes_hsmm.cpp
+)
+target_include_directories(test_bayes_hsmm PRIVATE "${UPSTREAM_DIR}")
+
+# an ARM build root does not necessarily have python3 or node, so the tests
+# driven by an interpreter are skipped rather than failing the configure
+find_program(PYTHON3_COMMAND NAMES python3)
+if(PYTHON3_COMMAND)
+    add_test(
+        NAME cw_skimmer_stream_corpus
+        COMMAND ${PYTHON3_COMMAND}
+            "${UPSTREAM_DIR}/tests/score_cw_skimmer_stream.py"
+            --replay $<TARGET_FILE:test_cw_skimmer_replay>
+            --corpus "${UPSTREAM_DIR}/tests/fixtures/cw"
+    )
+
+    # single-carrier Bayesian decoder regression on the checked-in CW corpus
+    add_test(
+        NAME bayes_hsmm_corpus
+        COMMAND ${PYTHON3_COMMAND}
+            "${UPSTREAM_DIR}/tests/score_bayes_hsmm_corpus.py"
+            --decoder $<TARGET_FILE:test_bayes_hsmm>
+            --corpus "${UPSTREAM_DIR}/tests/fixtures/cw"
+            --max-cer 0.05
+    )
+    add_test(
+        NAME bayes_hsmm_stream
+        COMMAND ${PYTHON3_COMMAND}
+            "${UPSTREAM_DIR}/tests/score_bayes_hsmm_corpus.py"
+            --decoder $<TARGET_FILE:test_bayes_hsmm>
+            --corpus "${UPSTREAM_DIR}/tests/fixtures/cw"
+            --stream
+            --max-cer 0.10
+    )
+endif()
+
+find_program(NODE_COMMAND NAMES node)
+if(NODE_COMMAND)
+    # browser-independent unit tests of the JavaScript shipped to clients
+    foreach(js_test test_ctc test_acars_parser test_extension_frequency_offsets test_ft8_fst4w_test)
+        add_test(
+            NAME js_${js_test}
+            COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/${js_test}.js
+        )
+        set_tests_properties(js_${js_test} PROPERTIES
+            WORKING_DIRECTORY "${UPSTREAM_DIR}")
+    endforeach()
+endif()
+
+if(NATIVE_HARNESS AND NODE_COMMAND)
+    add_test(
+        NAME native_mqtt
+        COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/native_mqtt_test.js
+            --binary $<TARGET_FILE:websdr.bin>
+    )
+    add_test(
+        NAME native_update
+        COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/native_update_test.js
+            --binary $<TARGET_FILE:websdr.bin>
+    )
+    set_tests_properties(native_mqtt native_update PROPERTIES RUN_SERIAL TRUE)
+    set_tests_properties(native_update PROPERTIES TIMEOUT 300)
+endif()

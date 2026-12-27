@@ -53,9 +53,13 @@ Treat ARM/Alpine behavior as authoritative.
   the build output.
 - `pkgs/`: bundled third-party code; avoid broad cleanup or style-only edits.
 - `externals/dumphfdl/`: HFDL submodule and external CMake build.
-- `tests/`: small standalone tests; there is not currently a comprehensive
-  CTest suite. `tests/native_browser_smoke.js` drives the native server through
-  a real headless browser.
+- `tests/`: standalone C/C++, corpus-scored and JavaScript tests registered with
+  CTest by `tests/CMakeLists.txt`. They compile receiver or extension sources
+  directly instead of linking `websdr.bin`, so they also run in an ARM build
+  configured with `-DKIWI_TESTS=ON`. The browser-harness tests
+  (`native_mqtt`, `native_update`) need `NATIVE_HARNESS=ON`.
+  `tests/native_browser_smoke.js` drives the native server through a real
+  headless browser.
 - `tools/`: scripts for creating and entering the QEMU-backed Alpine ARM
   chroot. `tools/test-native-browser.sh` builds and runs the native browser
   harness.
@@ -81,6 +85,11 @@ musl-dev, linux-headers, FFTW, zlib, GPSD, libunwind, SQLite, libconfig,
 libcurl, OpenSSL, FDK-AAC development files, Perl, and `minify`. HFDL also
 uses autotools and builds external dependencies.
 
+Do not leave a second copy of, or a bind mount of, this checkout inside the tree
+(for example a chroot mountpoint such as `alpine-root/root/ZynqSDR` under the
+source root). CMake globs first-party sources recursively, so a duplicate
+`main.cpp` makes the link fail with multiple definitions.
+
 ## Configure and build
 
 Run the production build inside the Alpine ARMv7 environment:
@@ -95,6 +104,15 @@ For a faster build when HFDL is unrelated to the change:
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_HDFL=OFF
 cmake --build build --parallel
+```
+
+Host builds compile the CTest unit tests by default. A production ARM build does
+not; add `-DKIWI_TESTS=ON` to run the same checks under ARM/musl:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DKIWI_TESTS=ON
+cmake --build build --parallel
+ctest --test-dir build -E "native_"
 ```
 
 Important build behavior:
@@ -193,8 +211,16 @@ file build/websdr.bin
 ```
 
 The `file` output should identify a 32-bit ARM EABI5 executable with the musl
-ARM hard-float interpreter. For the standalone JavaScript tests that need no build (the same tests are
-also registered with CTest in a native harness build):
+ARM hard-float interpreter. With `-DKIWI_TESTS=ON`, also run the unit tests
+under ARM/musl; the `-E` filter drops the two tests that need the native
+harness:
+
+```sh
+ctest --test-dir build -E "native_"
+```
+
+For the standalone JavaScript tests that need no build (they are also
+registered with CTest when the tests are enabled):
 
 ```sh
 npm run test:js

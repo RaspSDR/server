@@ -112,5 +112,6 @@ sample at a time. They stay as they are:
 - `tests/test_nr_spectral.cpp` — the FFTW-based spectral denoiser: transform
   round trip, the `1/N` inverse scaling, band edits and reconstruction.
 
-Both are registered in CTest. Run them with
-`ctest --test-dir <build> -E native_update`.
+Both are registered in CTest by `tests/CMakeLists.txt`. They build in a host build by
+default and in an ARM build with `-DKIWI_TESTS=ON`; run them with
+`ctest --test-dir <build> -E "native_"`.

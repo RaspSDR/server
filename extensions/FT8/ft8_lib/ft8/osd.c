@@ -1,3 +1,6 @@
+// qsort_r() below needs the library extension that provides it.
+#define _GNU_SOURCE
+
 #include "constants.h"
 #include "osd.h"
 #include "ldpc.h"

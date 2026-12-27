@@ -90,6 +90,42 @@ Do not leave a second copy of, or a bind mount of, this checkout inside the tree
 source root). CMake globs first-party sources recursively, so a duplicate
 `main.cpp` makes the link fail with multiple definitions.
 
+### Host cross-compile
+
+`tools/cmake/arm-musl-toolchain.cmake` builds the same ARM/musl target without a
+chroot: the host clang generates the code, host binutils link it, and every
+header, library and crt object is taken from the Alpine ARM root. No target
+binary is executed by the build, so qemu is not involved in compiling.
+
+```sh
+sudo apt install clang binutils-arm-linux-gnueabihf
+cmake -S . -B build-arm \
+    -DALPINE_ROOT=$HOME/alpine/alpine-root \
+    -DCMAKE_TOOLCHAIN_FILE=$PWD/tools/cmake/arm-musl-toolchain.cmake \
+    -DCMAKE_BUILD_TYPE=Release -DENABLE_HDFL=ON -DKIWI_TESTS=ON
+cmake --build build-arm --parallel
+```
+
+`ALPINE_ROOT` may also be given as an environment variable, and the toolchain
+fails if the root does not look like an Alpine ARM hard-float one. The linker and
+binutils must be host programs: the ones inside the Alpine root are ARM binaries,
+which would put qemu back into the build. `externals/dumphfdl` passes its
+ExternalProject children (`liquid-dsp`, `libacars`) the same toolchain, so HFDL
+cross-compiles too.
+
+The GCC-only `-fsingle-precision-constant` and `-mvectorize-with-neon-quad` are
+applied only when the compiler is GNU, so a clang cross build is not
+equivalent to the production code generator. Use the Alpine chroot GCC build for
+a `websdr.bin` that is deployed to a receiver; use the cross build to compile the
+ARM code path and to run the ARM unit tests quickly:
+
+```sh
+QEMU_LD_PREFIX=$HOME/alpine/alpine-root ctest --test-dir build-arm -E "native_"
+```
+
+`QEMU_LD_PREFIX` lets the host `qemu-arm-static` binfmt handler find the musl
+loader of the ARM test binaries. Without it, run them on the receiver.
+
 ## Configure and build
 
 Run the production build inside the Alpine ARMv7 environment:

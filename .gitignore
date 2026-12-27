@@ -2,6 +2,7 @@ app/a.out
 *.zip
 build
 build-native
+build-arm
 build-harness
 debug
 node_modules

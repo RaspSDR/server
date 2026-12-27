@@ -76,6 +76,41 @@ run the following commands to install the build tools
 
 6. Happy hack
 
+## Cross-compile on the host, without qemu
+
+Once the Alpine ARM root created above exists, the ARM binary can be produced
+without entering the chroot. The host clang generates the code, the host cross
+binutils link it, and every header, library and startup object is read from the
+Alpine root, so no target program is executed by the build:
+
+```
+# sudo apt install clang binutils-arm-linux-gnueabihf
+
+cmake -S . -B build-arm \
+    -DALPINE_ROOT=$HOME/alpine/alpine-root \
+    -DCMAKE_TOOLCHAIN_FILE=$PWD/tools/cmake/arm-musl-toolchain.cmake \
+    -DCMAKE_BUILD_TYPE=Release
+cmake --build build-arm --parallel
+```
+
+`build-arm/websdr.bin` is again a 32-bit ARM EABI5 PIE that uses
+`/lib/ld-musl-armhf.so.1`, and the HFDL children (`liquid-dsp`, `libacars`,
+`libfec`) are compiled for ARM too.
+
+Add `-DKIWI_TESTS=ON` to build the unit tests for ARM as well. They are ARM
+programs, so running them on the host does need qemu; the loader prefix makes the
+registered binfmt handler find musl:
+
+```
+QEMU_LD_PREFIX=$HOME/alpine/alpine-root ctest --test-dir build-arm -E "native_"
+```
+
+The binary that is deployed to a receiver should still come from the chroot GCC
+build. `-fsingle-precision-constant` and `-mvectorize-with-neon-quad` are GCC
+options with no clang equivalent, so they are only applied to GCC builds and the
+cross-compiled code is not identical to the production one. Use the host cross
+build to compile the ARM code path and to run the ARM regressions quickly.
+
 ## Native browser harness
 
 The native harness builds the server for the current Linux host, replaces the

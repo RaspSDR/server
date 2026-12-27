@@ -83,11 +83,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm" OR CMAKE_SYSTEM_PROCESSOR MATCHES "aarch
         __ARM_NEON
     )
 else()
-    # GCC defines _GNU_SOURCE itself when compiling C++, and treats an undeclared
-    # function as a warning, so the host sources that use GNU library extensions
-    # (qsort_r in extensions/FT8/ft8_lib) build either way. clang does neither,
-    # so the host build has to ask for the GNU interfaces explicitly.
-    set(PLATFORM_FLAGS -ffast-math -D_GNU_SOURCE)
+    set(PLATFORM_FLAGS -ffast-math)
     set(ENABLE_HDFL OFF)
     SET(EMULATOR ON)
 endif()

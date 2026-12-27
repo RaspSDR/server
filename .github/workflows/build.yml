@@ -1,9 +1,14 @@
 name: Server Build
 on: [push, pull_request]
 
+# The image is pinned, not -latest: the Playwright release in package.json only
+# knows how to download and install browsers for the distributions it lists
+# (up to Ubuntu 24.04), so -latest moving to a newer Ubuntu breaks the browser
+# job before it builds anything. Move this label together with a Playwright
+# upgrade that supports the newer image.
 jobs:
   native-host-verification:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout code
@@ -35,7 +40,7 @@ jobs:
   # the target binary: compiled for ARMv7/musl on the host, against the Alpine
   # root, without a chroot and without executing any target program
   arm-target-build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     env:
       ALPINE_ROOT: ${{ github.workspace }}/alpine-root

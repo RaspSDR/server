@@ -88,6 +88,12 @@ void kiwi_restart() {
 int main(int argc, char* argv[]) {
     bool err;
 
+#ifdef NATIVE_HARNESS
+    // the harnesses capture stdout through a pipe and stop the server with a signal,
+    // so line buffer to keep the recorded log complete when a test fails
+    setvbuf(stdout, NULL, _IOLBF, 0);
+#endif
+
     version_maj = VERSION_MAJ;
     version_min = VERSION_MIN;
 

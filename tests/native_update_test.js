@@ -146,6 +146,23 @@ async function start({ config = {}, automatic = false, releases = catalog(), ...
     }, 'waiting for HTTP listener');
     assert(output.includes('native harness host'));
     page = await browser.newPage();
+    await page.addInitScript(() => {
+        // record the order the server receives the updater commands in, which is
+        // what a channel change or an install depends on
+        window.testCommands = [];
+        const original_send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function(message) {
+            if (typeof message == 'string' &&
+                    (message.startsWith('SET save_') || message.startsWith('SET force_') ||
+                        message.startsWith('SET release_'))) {
+                window.testCommands.push(message.slice(4).split(' ')[0] +
+                    (message.includes('_frag=') ? '(fragment)' : ''));
+                if (window.testCommands.length > 60)
+                    window.testCommands.shift();
+            }
+            return original_send.apply(this, arguments);
+        };
+    });
     await page.goto(`${base}admin`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.adm && typeof update_status_cb === 'function' &&
         document.getElementById('id-nav-update'));
@@ -215,6 +232,16 @@ function assertNotInstalled() {
     assert.strictEqual(fs.readFileSync(file('config/sentinel.conf'), 'utf8'), 'local configuration\n');
 }
 
+async function sent_commands() {
+    if (!page)
+        return '<no page>';
+    try {
+        return (await page.evaluate(() => window.testCommands.join(' '))) || '<none>';
+    } catch (error) {
+        return `<unavailable: ${error.message}>`;
+    }
+}
+
 let passed = 0;
 async function test(name, run) {
     try {
@@ -222,7 +249,7 @@ async function test(name, run) {
         passed++;
         console.log(`PASS ${name}`);
     } catch (error) {
-        throw new Error(`${name}: ${error.stack}\n${output}`);
+        throw new Error(`${name}: ${error.stack}\nsent: ${await sent_commands()}\n${output}`);
     }
 }
 

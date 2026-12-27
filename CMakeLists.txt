@@ -100,15 +100,20 @@ pkg_check_modules(SQLite3 REQUIRED sqlite3)
 pkg_check_modules(CURL REQUIRED libcurl)
 pkg_check_modules(SSL REQUIRED openssl)
 
+# The names have to be outside the CONFIG_ namespace: the dumphfdl child
+# directory runs pkg_check_modules(CONFIG REQUIRED libconfig++), and those
+# CONFIG_* cache entries would replace whatever the top level had put in
+# CONFIG_LIBRARIES, turning the static library path back into -lconfig++.
 if (EMULATOR)
-    pkg_check_modules(CONFIG REQUIRED libconfig++)
+    pkg_check_modules(KIWI_LIBCONFIG REQUIRED libconfig++)
 else()
     # link the static library so the target needs no libconfig++; searching
     # instead of hardcoding /usr/lib also finds it in a cross build sysroot
-    find_library(CONFIG_LIBRARIES NAMES libconfig++.a)
-    if(NOT CONFIG_LIBRARIES)
+    find_library(KIWI_LIBCONFIG_LIBRARY NAMES libconfig++.a)
+    if(NOT KIWI_LIBCONFIG_LIBRARY)
         message(FATAL_ERROR "libconfig++.a not found: install libconfig-static")
     endif()
+    set(KIWI_LIBCONFIG_LIBRARIES ${KIWI_LIBCONFIG_LIBRARY})
 endif()
 
 if(EMULATOR)
@@ -356,7 +361,7 @@ target_link_libraries(websdr.bin PRIVATE
     ${GPS_LIBRARIES}
     ${FDKAAC_LIBRARIES}
     ${UNWIND_LINK}
-    ${CONFIG_LIBRARIES}
+    ${KIWI_LIBCONFIG_LIBRARIES}
     ${CURL_LIBRARIES}
     ${SSL_LIBRARIES}
 )

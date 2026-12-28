@@ -177,6 +177,18 @@ Important build behavior:
   useful as a compile smoke check, but it is not release validation.
 - Release builds minify web assets. Missing `minify` can break asset
   generation.
+- `-Wall` applies to the whole tree and `-Werror` to the code the repository
+  owns. `pkgs/` and `externals/` are downgraded to warnings again with
+  `-Wno-error`, and `-DKIWI_WERROR=OFF` turns the gate off for one build. The
+  diagnostics still tolerated in first-party code are listed in
+  `KIWI_DEFERRED_WARNINGS` in `CMakeLists.txt` and tracked by number in
+  `TODO-warnings.md`; remove the entry when its item is fixed rather than
+  adding new ones.
+- `-DCMAKE_BUILD_TYPE=Debug` defines `DEBUG`, which is what compiles in the
+  project `assert()`/`assert_*`/`D_PRF`/`D_STMT` macros from
+  `support/kiwi_assert.h`. `Release`, the deployed configuration, has no
+  assertions, so the Debug build (`ctest` plus the native browser harness) is
+  the checked build and the ARM Release build remains the shipping artifact.
 - CMake generates `build/extint.cpp`, `build/version.h`, `build/EiBi.h`, the
   `build/edata_*.cpp` files, copied configuration, and embedded web assets.
 - Configuration downloads the current EiBi schedule and HFDL may download and
@@ -277,6 +289,10 @@ registered with CTest when the tests are enabled):
 ```sh
 npm run test:js
 ```
+
+The native harness and its CTest run are `Debug` builds, so they are the checks
+that exercise the project assertions. A change that only compiles in `Release`
+is not validated; build `Debug` (or run `npm test`) as well.
 
 Tests such as `tests/test_update_channel_check.js` run the browser scripts in a
 Node `vm` context. Prefer that for client-side ordering and state changes a

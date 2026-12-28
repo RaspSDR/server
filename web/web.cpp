@@ -170,7 +170,6 @@ static const char* edata(const char* uri, bool cache_check, size_t* size, time_t
         static const char *last_data, *last_free;
         static size_t last_size;
         static time_t last_mtime;
-        struct stat st;
         bool nofile = false;
 
         // NB: This is tricky. We must handle the freeing of the file buffer ourselves because it
@@ -434,7 +433,6 @@ bool index_params_cb(cfg_t* cfg, void* param1, void* param2, jsmntok_t* jt, int 
     static char* id_last;
 
     check(n_iparams < N_IPARAMS);
-    iparams_t* ip = &iparams[n_iparams];
     char* s = &json[jt->start];
     int n = jt->end - jt->start;
     if (JSMN_IS_ID(jt)) {
@@ -456,7 +454,7 @@ bool index_params_cb(cfg_t* cfg, void* param1, void* param2, jsmntok_t* jt, int 
 
 void reload_index_params() {
     int i;
-    char *sb, *sb2;
+    char* sb;
 
     // don't free previous on reload because not all were kiwi_imalloc()'d
     // (the memory loss is very small)

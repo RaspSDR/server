@@ -265,7 +265,6 @@ static int iterate_callback(struct mg_connection* mc, enum mg_event evt) {
 
 void web_server(void* param) {
     struct mg_server* server = (struct mg_server*)param;
-    const char* err;
 
     while (1) {
         mg_poll_server(server, 0); // passing 0 effects a poll
@@ -311,7 +310,6 @@ struct mg_connection* web_connect(const char* url) {
 }
 
 void web_server_init(ws_init_t type) {
-    int i;
     static bool init;
 
     if (!init) {

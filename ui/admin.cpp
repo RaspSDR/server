@@ -104,6 +104,7 @@ void c2s_admin_shutdown(void* param) {
     free(c->oob_buf); // okay if c->oob_buf == NULL
 }
 
+#if 0
 // tunnel task
 static void tunnel(void* param) {
     conn_t* c = (conn_t*)param;
@@ -153,6 +154,7 @@ static void tunnel(void* param) {
         system(stprintf("/usr/sbin/sshd -D -p %d >/dev/null 2>&1", port));
 #endif
 }
+#endif
 
 // console task
 static void console_task(void* param) {
@@ -166,7 +168,7 @@ static void console_task(void* param) {
 
 #define NBUF 1024
     char* buf = (char*)kiwi_imalloc("console", NBUF + SPACE_FOR_NULL);
-    int i, n, err;
+    int n;
 
     char* args[] = { (char*)"/bin/sh", (char*)"--login", NULL };
     struct winsize ws, *wsp = NULL;
@@ -292,10 +294,10 @@ static void console_task(void* param) {
 bool DUC_enable_start, rev_enable_start;
 
 void c2s_admin(void* param) {
-    int i, j, k, n, rv, status;
+    int i, k, n, rv, status;
     conn_t* conn = (conn_t*)param;
     rx_common_init(conn);
-    char *sb, *sb2;
+    char *sb;
     char *cmd_p, *buf_m;
 
     nbuf_t* nb = NULL;
@@ -371,7 +373,7 @@ void c2s_admin(void* param) {
             }
 
             char* usage_month = NULL;
-            i = sscanf(cmd, "SET usage_month month=%8ms", &usage_month);
+            i = kstr_sscanf(cmd, "SET usage_month month=%8ms", &usage_month);
             if (i == 1) {
                 char* json = usage_stats_month_json(usage_month);
                 send_msg_encoded(conn, "ADM", "usage_month", "%s", json);
@@ -392,7 +394,7 @@ void c2s_admin(void* param) {
 
             int usage_days;
             char* usage_metric = NULL;
-            i = sscanf(cmd, "SET usage_heatmap days=%d metric=%32ms", &usage_days, &usage_metric);
+            i = kstr_sscanf(cmd, "SET usage_heatmap days=%d metric=%32ms", &usage_days, &usage_metric);
             if (i == 2) {
                 char* json = usage_stats_heatmap_json(usage_days, usage_metric);
                 send_msg_encoded(conn, "ADM", "usage_heatmap", "%s", json);
@@ -403,7 +405,7 @@ void c2s_admin(void* param) {
             kiwi_asfree(usage_metric);
 
             char* usage_date = NULL;
-            i = sscanf(cmd, "SET usage_day date=%16ms", &usage_date);
+            i = kstr_sscanf(cmd, "SET usage_day date=%16ms", &usage_date);
             if (i == 1) {
                 char* json = usage_stats_day_json(usage_date);
                 send_msg_encoded(conn, "ADM", "usage_day", "%s", json);
@@ -414,7 +416,7 @@ void c2s_admin(void* param) {
             kiwi_asfree(usage_date);
 
             int usage_hour;
-            i = sscanf(cmd, "SET usage_hour date=%16ms hour=%d", &usage_date, &usage_hour);
+            i = kstr_sscanf(cmd, "SET usage_hour date=%16ms hour=%d", &usage_date, &usage_hour);
             if (i == 2) {
                 char* json = usage_stats_hour_json(usage_date, usage_hour);
                 send_msg_encoded(conn, "ADM", "usage_hour", "%s", json);
@@ -425,7 +427,7 @@ void c2s_admin(void* param) {
             kiwi_asfree(usage_date);
 
             int usage_page, usage_limit;
-            i = sscanf(cmd, "SET usage_recent date=%16ms page=%d limit=%d",
+            i = kstr_sscanf(cmd, "SET usage_recent date=%16ms page=%d limit=%d",
                        &usage_date, &usage_page, &usage_limit);
             if (i == 3) {
                 char* json = usage_stats_recent_json(usage_date, usage_page, usage_limit);
@@ -529,7 +531,7 @@ void c2s_admin(void* param) {
 
             // FIXME: hardwired to eth0 -- needs to support wlans
             char* args_m = NULL;
-            n = sscanf(cmd, "SET DUC_start args=%256ms", &args_m);
+            n = kstr_sscanf(cmd, "SET DUC_start args=%256ms", &args_m);
             if (n == 1) {
                 kiwi_str_decode_inplace(args_m);
                 asprintf(&cmd_p, "/usr/bin/noip2 -C -c " DIR_CFG "/noip2.conf %s -I eth0 2>&1", args_m);
@@ -570,7 +572,7 @@ void c2s_admin(void* param) {
             }
 
             char *user_m = NULL, *host_m = NULL;
-            n = sscanf(cmd, "SET rev_register user=%256ms host=%256ms", &user_m, &host_m);
+            n = kstr_sscanf(cmd, "SET rev_register user=%256ms host=%256ms", &user_m, &host_m);
             if (n == 2) {
                 const char* proxy_server = admcfg_string("proxy_server", NULL, CFG_REQUIRED);
 
@@ -674,7 +676,7 @@ void c2s_admin(void* param) {
 
             char* release_date = NULL;
             int release_reboot;
-            i = sscanf(cmd, "SET release_install date=%8ms reboot=%d", &release_date, &release_reboot);
+            i = kstr_sscanf(cmd, "SET release_install date=%8ms reboot=%d", &release_date, &release_reboot);
             if (i == 2) {
                 update_install_release(release_date, release_reboot != 0, conn);
                 kiwi_asfree(release_date);
@@ -749,7 +751,7 @@ void c2s_admin(void* param) {
             // FIXME: support wlan0
             char *static_ip_m = NULL, *static_nm_m = NULL, *static_gw_m = NULL;
             int static_nb;
-            i = sscanf(cmd, "SET static_ip=%32ms static_nb=%d static_nm=%32ms static_gw=%32ms", &static_ip_m, &static_nb, &static_nm_m, &static_gw_m);
+            i = kstr_sscanf(cmd, "SET static_ip=%32ms static_nb=%d static_nm=%32ms static_gw=%32ms", &static_ip_m, &static_nb, &static_nm_m, &static_gw_m);
             if (i == 4) {
                 clprintf(conn, "eth0: USE STATIC ip=%s nm=%s(%d) gw=%s\n", static_ip_m, static_nm_m, static_nb, static_gw_m);
 
@@ -785,7 +787,7 @@ void c2s_admin(void* param) {
             char *dns1_m = NULL, *dns2_m = NULL;
             i = strncmp(cmd, "SET dns", 7);
             if (i == 0) {
-                i = sscanf(cmd, "SET dns dns1=%32ms dns2=%32ms", &dns1_m, &dns2_m);
+                i = kstr_sscanf(cmd, "SET dns dns1=%32ms dns2=%32ms", &dns1_m, &dns2_m);
                 if (i == 2) {
                     kiwi_str_decode_inplace(dns1_m);
                     kiwi_str_decode_inplace(dns2_m);
@@ -842,7 +844,7 @@ void c2s_admin(void* param) {
             }
 
             char* ip_m = NULL;
-            i = sscanf(cmd, "SET network_ip_blacklist=%64ms", &ip_m);
+            i = kstr_sscanf(cmd, "SET network_ip_blacklist=%64ms", &ip_m);
             if (i == 1) {
                 kiwi_str_decode_inplace(ip_m);
                 // printf("network_ip_blacklist %s\n", ip_m);
@@ -872,7 +874,6 @@ void c2s_admin(void* param) {
                 int now;
                 utc_hour_min_sec(NULL, &now);
 
-                int az, el;
                 int sat_seen[MAX_SATS], prn_seen[MAX_SATS], samp_seen[AZEL_NSAMP];
                 memset(sat_seen, 0, sizeof(sat_seen));
                 memset(prn_seen, 0, sizeof(prn_seen));
@@ -903,6 +904,8 @@ void c2s_admin(void* param) {
                         }
                     }
         
+                    int az, el;
+
                     real_printf("-----------------------------------------------------------------------------\n");
                     for (int samp = 0; samp < AZEL_NSAMP; samp++) {
                         if (!samp_seen[samp] && samp != now) continue;
@@ -1125,7 +1128,7 @@ void c2s_admin(void* param) {
             ////////////////////////////////
 
             buf_m = NULL;
-            i = sscanf(cmd, "SET console_w2c=%512ms", &buf_m);
+            i = kstr_sscanf(cmd, "SET console_w2c=%512ms", &buf_m);
             if (i == 1) {
                 kiwi_str_decode_inplace(buf_m);
                 int slen = strlen(buf_m);

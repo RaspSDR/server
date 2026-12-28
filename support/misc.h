@@ -73,6 +73,7 @@ void pgm_file_height(FILE* fp, int offset, int height);
 
 off_t kiwi_file_size(const char* fn);
 bool kiwi_file_exists(const char* fn);
+time_t kiwi_file_mtime(const char* fn);
 int kiwi_file_read(const char* id, const char* fn, char* s, int len, bool rem_nl = false);
 int kiwi_file_write(const char* id, const char* fn, char* s, int len, bool add_nl = false);
 

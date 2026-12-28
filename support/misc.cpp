@@ -543,6 +543,14 @@ bool kiwi_file_exists(const char* fn) {
     return (kiwi_file_size(fn) >= 0);
 }
 
+// -1 if there is no such file, like kiwi_file_size()
+time_t kiwi_file_mtime(const char* fn) {
+    struct stat st;
+    int n = stat(fn, &st);
+    if (n < 0) return -1;
+    return st.st_mtime;
+}
+
 int kiwi_file_read(const char* id, const char* fn, char* s, int len, bool rem_nl) {
     int fd = open(fn, O_RDONLY);
     if (fd < 0) {

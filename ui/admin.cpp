@@ -36,6 +36,7 @@ Boston, MA  02110-1301, USA.
 #include "debug.h"
 #include "printf.h"
 #include "port_check.h"
+#include "duc.h"
 #include "cfg.h"
 #include "clk.h"
 #include "dx.h"
@@ -546,8 +547,8 @@ void c2s_admin(void* param) {
             i = strcmp(cmd, "SET DUC_status_query");
             if (i == 0) {
                 if (DUC_enable_start) {
-                    send_msg(conn, SM_NO_DEBUG, "ADM DUC_status=301");
-                    net.DUC_status = 301;
+                    send_msg(conn, SM_NO_DEBUG, "ADM DUC_status=%d", DUC_RUNNING);
+                    net.DUC_status = DUC_RUNNING;
                 }
                 continue;
             }
@@ -557,26 +558,38 @@ void c2s_admin(void* param) {
             n = kstr_sscanf(cmd, "SET DUC_start args=%256ms", &args_m);
             if (n == 1) {
                 kiwi_str_decode_inplace(args_m);
-                asprintf(&cmd_p, "/usr/bin/noip2 -C -c " DIR_CFG "/noip2.conf %s -I eth0 2>&1", args_m);
+                asprintf(&cmd_p, "/usr/bin/noip2 -C -c " DUC_CONF_FN " %s -I eth0 2>&1", args_m);
                 kiwi_asfree(args_m);
-                printf("DUC: %s\n", cmd_p);
-                char* reply;
-                int stat;
-                reply = non_blocking_cmd(cmd_p, &stat);
+                clprintf(conn, "DUC: %s\n", cmd_p);
+
+                // what decides is a file written from now on, so remember when the
+                // attempt started
+                time_t duc_started = time(NULL);
+
+                // non_blocking_cmd() leaves the status alone when it could not
+                // start the command at all
+                int wait_st = -1;
+                kstr_t* reply = non_blocking_cmd(cmd_p, &wait_st);
                 kiwi_asfree(cmd_p);
-                if (stat < 0 || n <= 0) {
+                if (reply == NULL || wait_st < 0) {
                     lprintf("DUC: noip2 failed?\n");
-                    send_msg(conn, SM_NO_DEBUG, "ADM DUC_status=300");
-                    net.DUC_status = 300;
+                    clprintf(conn, "DUC: noip2 gave no reply\n");
+                    send_msg(conn, SM_NO_DEBUG, "ADM DUC_status=%d", DUC_START_FAILED);
+                    net.DUC_status = DUC_START_FAILED;
                     continue;
                 }
-                status = WEXITSTATUS(stat);
-                printf("DUC: status=%d\n", status);
-                printf("DUC: <%s>\n", kstr_sp(reply));
+
+                // noip2's own words are the only explanation the operator gets
+                clprintf(conn, "DUC: %s\n", kstr_sp(reply));
+                status = WEXITSTATUS(wait_st);
+                bool conf_written = duc_conf_written(kiwi_file_mtime(DUC_CONF_FN), duc_started);
+                int duc_status = duc_start_result(status, conf_written);
                 kstr_free(reply);
-                send_msg(conn, SM_NO_DEBUG, "ADM DUC_status=%d", status);
-                net.DUC_status = status;
-                if (status != 0) continue;
+                lprintf("DUC: noip2 exit=%d conf_written=%d reported=%d\n", status, conf_written, duc_status);
+
+                send_msg(conn, SM_NO_DEBUG, "ADM DUC_status=%d", duc_status);
+                net.DUC_status = duc_status;
+                if (duc_status != 0) continue;
                 DUC_enable_start = true;
 
                 system("/etc/init.d/noip2 restart");

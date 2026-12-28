@@ -1155,6 +1155,10 @@ function connect_DUC_status_cb(status)
 		case 103: s = 'Host given isn\'t defined on your account at noip.com; please correct and retry'; break;
 		case 300: s = 'DUC start failed'; break;
 		case 301: s = 'DUC enabled and running'; break;
+		// noip2 exited 0 but wrote nothing: it had a question the panel cannot
+		// answer, so nothing was started (init/duc.h DUC_NOT_CREATED). The
+		// server repeated what noip2 said in the admin Server log.
+		case 302: s = 'DUC was not configured: noip2 did not create its configuration file, see the admin Server log for what it said'; break;
 		default:  s = 'DUC internal error: '+ status; break;
 	}
 	

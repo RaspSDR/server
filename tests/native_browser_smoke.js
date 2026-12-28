@@ -1193,11 +1193,28 @@ function fetchJson(url) {
 
             const color = element => getComputedStyle(element).color;
             const background = element => getComputedStyle(element).backgroundColor;
+
+            // a theme switch is animated, so a fixed delay can read a computed
+            // color while it is still interpolating between the old and the new
+            // value and report a color that belongs to no theme at all
+            const themeSettled = async elements => {
+                const sample = () => elements.map(element =>
+                    `${getComputedStyle(element).color}|${getComputedStyle(element).backgroundColor}`).join(';');
+                let previous = sample();
+                for (let attempt = 0; attempt < 60; attempt++) {
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                    const current = sample();
+                    if (current === previous)
+                        return true;
+                    previous = current;
+                }
+                return false;
+            };
+
             const themes = [];
             for (const theme of ['midnight', 'ember', 'cloud', 'classic']) {
                 select.value = theme;
                 select.dispatchEvent(new Event('change', { bubbles: true }));
-                await new Promise(resolve => setTimeout(resolve, 180));
                 const panel = document.getElementById('id-ext-controls');
                 const row = document.querySelector('.sw-row');
                 const title = document.querySelector('.sw-section-title');
@@ -1207,6 +1224,8 @@ function fetchJson(url) {
                 const legacy = fixture.querySelector('.w3-background-pale-aqua');
                 const output = fixture.querySelector('.w3-text-output');
                 const rows = fixture.querySelectorAll('tr');
+                if (!await themeSettled([ panel, button, input ]))
+                    throw new Error(`theme ${theme} never settled`);
                 themes.push({
                     theme: document.documentElement.dataset.uiTheme,
                     panel: {

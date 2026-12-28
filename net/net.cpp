@@ -51,7 +51,9 @@ Boston, MA  02110-1301, USA.
 net_t net;
 
 //#define TEST_DELAYED_IPV4
+#ifdef TEST_DELAYED_IPV4
 static int test_delayed_ipv4 = 4;
+#endif
 
 //#define IPV6_TEST
 
@@ -254,7 +256,9 @@ bool find_local_IPs(int retry) {
         net.nm_bits = net.nm_bits6LL;
     }
 
+#ifdef TEST_DELAYED_IPV4
 rtn:
+#endif
     freeifaddrs(ifaddr);
     net_printf("ip4_valid=%d ip4_6_valid=%d ip6_valid=%d ip6LL_valid=%d\n",
                net.ip4_valid, net.ip4_6_valid, net.ip6_valid, net.ip6LL_valid);
@@ -459,7 +463,6 @@ isLocal_t isLocal_if_ip(conn_t* conn, char* remote_ip_s, const char* log_prefix)
             // i.e. that local address space is truly un-routable across the internet or local subnet.
 
 #define IPV4_LOOPBACK 0x7f000001
-            u1_t ipv6_loopback[16] = { 0, 0, 0, 0, 0, 0, 0, 1 };
 
             if (ipv4_test) {
                 local = (((ip_client & netmask) == (ip_server & netmask))
@@ -649,7 +652,7 @@ bool ip_match(const char* ip, ip_lookup_t* ips) {
 }
 
 int DNS_lookup(const char* domain_name, ip_lookup_t* r_ips, int n_ips, const char* ip_backup) {
-    int i, n;
+    int n;
     char host[NI_MAXHOST];
     struct addrinfo hints, *res, *p;
 
@@ -707,14 +710,14 @@ bool check_if_forwarded(const char* id, struct mg_connection* mc, char* remote_i
 
     if (x_real_ip != NULL) {
         // if (id != NULL) printf("%s: %s X-Real-IP %s\n", id, remote_ip, x_real_ip);
-        n = sscanf(x_real_ip, "%" NET_ADDRSTRLEN_S "ms", &ip_r);
+        n = kstr_sscanf(x_real_ip, "%" NET_ADDRSTRLEN_S "ms", &ip_r);
     }
 
     if (x_forwarded_for != NULL) {
         // if (id != NULL) printf("%s: %s X-Forwarded-For %s\n", id, remote_ip, x_forwarded_for);
         if (x_real_ip == NULL || n != 1) {
             // take only client ip in case "X-Forwarded-For: client, proxy1, proxy2 ..."
-            n = sscanf(x_forwarded_for, "%" NET_ADDRSTRLEN_S "m[^, ]", &ip_r);
+            n = kstr_sscanf(x_forwarded_for, "%" NET_ADDRSTRLEN_S "m[^, ]", &ip_r);
         }
     }
 

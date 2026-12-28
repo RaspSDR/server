@@ -268,7 +268,7 @@ void nbuf_cleanup(ndesc_t* nd) {
     check_ndesc(nd);
     nbuf_t **q = &nd->q, **q_head = &nd->q_head;
     nbuf_t* dp;
-    int i = 0;
+    int i __attribute__((unused)) = 0; // used only by the debug printf below
 
     while ((dp = *q_head) != NULL) {
         check_nbuf(dp);

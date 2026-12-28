@@ -143,10 +143,10 @@ void dx_save_as_json(dx_db_t* dx_db, bool dx_label_foff_convert) {
         u4_t type = dxp->flags & DX_TYPE;
         if (type || dxp->low_cut || dxp->high_cut || dxp->offset || params) {
             const char* delim = ", {";
-            const char* type_s = "";
 
             /*
             // deprecated
+            const char* type_s = "";
             if (type == DX_WL) type_s = "WL"; else
             if (type == DX_SB) type_s = "SB"; else
             if (type == DX_DG) type_s = "DG"; else
@@ -460,7 +460,8 @@ static jsmntok_t* dx_reload_element(cfg_t* cfg, dx_db_t* dx_db, jsmntok_t* jt, j
 
     // printf("dx-json %d %.2f 0x%x \"%s\" \"%s\"\n", i, dxp->freq, dxp->flags, dxp->ident, dxp->notes);
 
-    int i = 0;
+    // debug counter used only by the commented-out printf's below
+    int i __attribute__((unused)) = 0;
     if (jt != end_tok && JSMN_IS_OBJECT(jt)) {
         jt++;
         while (jt != end_tok && !JSMN_IS_ARRAY(jt)) {

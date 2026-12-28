@@ -179,8 +179,6 @@ void cfg_reload() {
         }
     }
 
-    bool err;
-
     dx_label_init();
 }
 
@@ -302,7 +300,6 @@ bool _cfg_init(cfg_t* cfg, int flags, char* buf, const char* id) {
                 cfg->filename, cfg->ntok, toUnits(cfg->json_buf_size, 0));
 
     if (cfg == &cfg_cfg) {
-        struct stat st;
         const char* adm_fn = ADM_FN;
 
         if (!kiwi_file_exists(adm_fn)) {
@@ -376,7 +373,7 @@ static jsmntok_t* _cfg_lookup_json(cfg_t* cfg, const char* id, cfg_lookup_e opti
     // handle two levels of id scope, i.e. id1.id2, but ignore more than that
     if (dot && !dotdot && option != CFG_OPT_NO_DOT) {
         char *id1_m = NULL, *id2_m = NULL;
-        i = sscanf(id, "%m[^.].%ms", &id1_m, &id2_m);
+        i = kstr_sscanf(id, "%m[^.].%ms", &id1_m, &id2_m);
         // printf("_cfg_lookup_json 2-scope: key=\"%s\" n=%d id1=\"%s\" id2=\"%s\"\n", id, i, id1_m, id2_m);
         if (i != 2) {
             kiwi_asfree(id1_m);
@@ -1424,7 +1421,6 @@ static char* _cfg_realloc_json(cfg_t* cfg, int new_size, u4_t flags) {
 }
 
 static bool _cfg_load_json(cfg_t* cfg) {
-    int i;
     size_t n;
 
     TMEAS(printf("cfg_load_json: START %s\n", cfg->basename);)

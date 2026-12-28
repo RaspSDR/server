@@ -56,9 +56,11 @@ endif()
 # first-party code. Every entry names an item in TODO-warnings.md and has to be
 # removed when that item is done; -Wno-error=<group> is used rather than
 # -Wno-<group> so the diagnostics stay visible in the build log.
+# Nothing is deferred now: the last entry, -Wno-error=sign-compare, went away
+# with the sign-compare sweep.
 # -Werror can be turned off for a one-off build with -DKIWI_WERROR=OFF.
 option(KIWI_WERROR "Stop the build on warnings in first-party code" ON)
-set(KIWI_DEFERRED_WARNINGS "-Wno-error=sign-compare")
+set(KIWI_DEFERRED_WARNINGS "")
 
 if(KIWI_WERROR)
     set(KIWI_WARNING_FLAGS "-Wall -Werror ${KIWI_DEFERRED_WARNINGS}")
@@ -66,7 +68,14 @@ else()
     set(KIWI_WARNING_FLAGS "-Wall")
 endif()
 
-set(CMAKE_CXX_FLAGS "${KIWI_WARNING_FLAGS} ${KIWI_SINGLE_PRECISION} -ffast-math -pthread")
+# -Wall turns on -Wsign-compare for C++ in GCC but not in clang, and for C in
+# clang but not in GCC. Both compilers build this tree, so the C++ group is
+# requested explicitly to keep the ARM/clang build checking the same code as
+# the native/GCC one. The C side needs nothing: clang already enables it there,
+# which is why the .c files are clean in both builds.
+set(KIWI_CXX_WARNING_FLAGS "-Wsign-compare")
+
+set(CMAKE_CXX_FLAGS "${KIWI_WARNING_FLAGS} ${KIWI_CXX_WARNING_FLAGS} ${KIWI_SINGLE_PRECISION} -ffast-math -pthread")
 # The project assert()/assert_*/D_PRF/D_STMT macros (support/kiwi_assert.h) and
 # the code guarded by DEBUG only exist when DEBUG is defined. A Debug build is
 # therefore the checked build: it is what the native harness and its unit tests

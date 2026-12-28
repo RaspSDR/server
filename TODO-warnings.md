@@ -36,33 +36,72 @@ diagnostics gives the current state:
 
 | build | before | now |
 |---|---|---|
-| `build-arm` (clang, Release, 348 TU) | 237 | 0 first-party; 380 `externals/dumphfdl` (liquid-dsp `-Wdeprecated-declarations`) + 6 `pkgs/sdrpp_server` + 3 `externals/acarsdec` |
+| `build-arm` (clang, Release, 348 TU) | 237 | 0 first-party; 380 `externals/dumphfdl` (liquid-dsp `-Wdeprecated-declarations`) + 7 `pkgs/sdrpp_server` + 3 `externals/acarsdec` |
 | `build-arm-dbg` (clang, Debug, 348 TU) | - | 0 first-party; the same vendored diagnostics |
-| `build-native` (GCC, Debug, 310 TU) | 88 | 0 besides 53 first-party `-Wsign-compare` (50 locations, see appendix) + 7 `pkgs/sdrpp_server` + 2 `externals/acarsdec` |
-| `build-harness` (clang, Debug, 310 TU) | - | 0 first-party; 16 `pkgs/EiBi/eibi_proc` (`-Wmissing-braces`) + 6 `pkgs/sdrpp_server` + 4 `externals/acarsdec` |
+| `build-native` (GCC, Debug, 310 TU) | 88 | 0 first-party; 7 `pkgs/sdrpp_server` + 2 `externals/acarsdec` |
+| `build-harness` (clang, Debug, 310 TU) | - | 0 first-party; 16 `pkgs/EiBi/eibi_proc` (`-Wmissing-braces`) + 7 `pkgs/sdrpp_server` + 4 `externals/acarsdec` |
 
 `CMakeLists.txt` sets `-Wall` for the whole tree and `-Werror` for first-party
 code; `pkgs/` and `externals/` are downgraded to warnings again. Anything not
 exempt and not listed in `KIWI_DEFERRED_WARNINGS` now stops the build.
 
-clang and GCC still enable different subsets. `-Wsign-compare` is on for
-GCC/C++ but not for clang/C++, which is why the item 1 diagnostics only appear
-in the native GCC build and not in the ARM build that ships. The clang Debug
-build above is what caught the two format-specifier and the four
-out-of-range-comparison defects listed at the end of this file, so a single
-compiler does not cover the tree.
+clang and GCC still enable different subsets, so no single compiler covers the
+tree: the clang Debug build above is what caught the two format-specifier and
+the four out-of-range-comparison defects listed at the end of this file. The
+asymmetry that mattered is closed: `-Wall` enables `-Wsign-compare` for C++ in
+GCC but not in clang, so `CMakeLists.txt` now asks for that group explicitly in
+`CMAKE_CXX_FLAGS` and the ARM build reports it too. The group is on for C in
+clang but not in GCC, and that needs nothing, because the ARM/clang build
+already sees every `.c` file in the tree.
 
 ## Needs a decision
 
-1. **`-Wsign-compare` sweep (50 locations, native build only)** - see the appendix.
-   Most are loop counters against unsigned values and are harmless, but each one
-   needs to be looked at, and the usual "fix" (`int` -> `u4_t`, or a cast) can
-   hide a real signed/unsigned bug. Two options:
-   - fix them file by file (a few small patches, no behavior change expected);
-   - or state the policy in `CMakeLists.txt` (e.g. `-Wno-sign-compare` plus a
-     comment) so the CI log stops repeating them.
-   Also worth deciding whether the two builds should use the same warning flags
-   at all.
+1. **`-Wsign-compare` sweep (50 locations) - DONE.** The 53 first-party
+   diagnostics are reviewed and gone; the appendix lists the sites. Most were a
+   loop counter on one side of the comparison and an unsigned bound on the other
+   and needed only the counter or the bound moved into one domain. These were
+   real defects rather than style:
+   - `extensions/Loran_C/loran_c.cpp`: `SET gri/offset/gain/avg_algo/avg_param`
+     used the client-supplied channel number straight away as an index into
+     `e->ch[NCH]`, which is two entries, so a client could write past the
+     `loran_c[]` object; the five handlers now require `0 <= ch < NCH`.
+     `scope[]` was one entry shorter than the `nbucket` index the loop allowed
+     (`init_gri()` clamps `nbucket` to `MAX_BUCKET` and
+     `ext_send_msg_data()` was already told to send `nbucket + 1` bytes).
+     `if (bn < c->nbucket-1)` evaluated the subtraction unsigned, so a zero
+     bucket count made the bound `UINT_MAX` and let `bn` index `c->avg[]` out of
+     range.
+   - `rx/rx_sound_cmd.cpp`: a client could set `squelch_tail` negative, which
+     turned the squelch and overload-mute timeout tests into a huge unsigned
+     bound so that they never expired. The command rejects anything outside
+     0..10 s now (the UI's own maximum is 2 s).
+   - `rx/rx.h`: `rx_chan_t.camp_id` held a `remote_port` as `u4_t` while
+     `conn_t::remote_port` is `int`, so "the camper is gone" was decided across
+     two domains. It is `int` now.
+   - `extensions/CW_decoder/uhsdr_cw_decoder.cpp`: `cw_t.err_timeout` is a
+     `timer_sec()` deadline declared `int`, so the deadline test promoted it to
+     `u4_t` and the timeout depended on how long the process had been running.
+   - `rx/wdsp/SAM_demod.cpp`: the sample loop counted in `u4_t` against an `int`
+     count, so a negative count would have looped 2^32 times.
+   - `support/printf.cpp`: `esnprintf()` accepted an encoded result exactly the
+     size of the buffer and then `strcpy()`'d the NUL past its end. It has no
+     callers today, which is why tightening it is safe.
+   - `support/str.cpp`: `kiwi_set_chars()` reported an overlong value and then
+     copied `strlen(value)` bytes into a field of exactly `size` bytes, i.e. a
+     silent overrun in a release build. It truncates now. No callers today.
+   - `net/net.h`: `INET4_DTOH()`/`INET4_DTON()` shifted with `int` operands, so
+     any address at or above `0x80000000` came out negative while every address
+     in the tree is stored and compared as `u4_t`; a range test against such a
+     constant was then always false. The private-network constants in use are all
+     below that, so no wrong local/remote decision has been observed.
+   - `web/web.cpp`: the `%[substitution]` scan confused the length of the asset
+     with the capacity of the copy being built (which grows), and wrote a `%[...]`
+     with no closing bracket past the end of the allocation.
+
+   One trap to remember: making a counter unsigned because the warning asks for
+   it can hide the bug rather than fix it. That is why `rx/rx_sound.cpp`
+   (`s->seq` against the `-1` sentinels) and `aacsuperframe.cpp`
+   (`numFrames - 1`) are left as items 18 and 19 instead of being cast.
 
 2. **`assert()` was compiled out in every build - DONE, one part still open.**
    `support/kiwi_assert.h` only defines `assert()`/`assert_*`/`D_PRF`/`D_STMT`
@@ -154,16 +193,13 @@ compiler does not cover the tree.
     `-Wno-error` through `KIWI_VENDORED_SRCS`, the `acarsdec` target and the
     `externals/dumphfdl` subdirectory (which reaches its `libfec` and generated
     `version.c` targets) get it the same way, and `-DKIWI_WERROR=OFF` disables
-    the gate for one build. The only diagnostics still tolerated in first-party
-    code are the item 1 sign-compare sites, allowed through
-    `KIWI_DEFERRED_WARNINGS` as `-Wno-error=sign-compare` so they stay visible;
-    that entry has to go when item 1 is done.
+    the gate for one build. `KIWI_DEFERRED_WARNINGS` is empty now, so every
+    warning clang or GCC can produce in first-party code stops the build.
 
-    Left to decide: the clang (ARM) and GCC (native) warning sets are not the
-    same. `-Wsign-compare` is on for GCC/C++ but not for clang/C++, so the ARM
-    build that ships never reports those 50 locations at all. Either add
-    `-Wsign-compare` to the C++ flags for clang (after item 1) or state that the
-    native build is the warning reference.
+    Done since this was first written: the clang (ARM) and GCC (native) warning
+    sets differ, because `-Wall` enables `-Wsign-compare` for C++ only in GCC.
+    `CMAKE_CXX_FLAGS` asks for that group explicitly now, so the ARM build that
+    ships reports the same C++ sign-compare sites as the native one.
 
     A `Debug` native build with clang (`build-harness` above) costs nothing in
     the tree and is how the item 13 `ext.js` bug and the `rx_server_ajax()`
@@ -208,7 +244,71 @@ compiler does not cover the tree.
     Pre-existing and unrelated to this cleanup, but it hides real admin errors
     in the log.
 
+16. **36 kHz audio in HF mode decimates to the wrong rate.** The airband path
+    computes the decimator from an integer clock and panics at startup when the
+    clock is not an exact multiple of `snd_rate * 256` (`main.cpp:263-271`), the
+    behaviour reported as the airband clock mismatch. The HF path still truncates:
+    `main.cpp:274` does `rx_decim = (int)(ADC_CLOCK_TYP / snd_rate)` and
+    `fpga_rx_decim = rx_decim / 256`. With the 122.88 MHz HF clock, 12 kHz and
+    24 kHz are exact (10240/40 and 5120/20) but 36 kHz gives 3413/13, so the
+    FPGA delivers `122880000 / (13 * 256)` = 36923 Hz, 2.6% above the 36 kHz the
+    rest of the server assumes. With "HF frequency range" set to 32 MHz (the
+    `adm.narrowband` setting, which halves the ADC clock at `init/clk.cpp:188`)
+    it is 1706/6, i.e. 40000 Hz instead of 36 kHz, 11% high.
+    Audio pitch, the waterfall frequency scale and the reported tuning all drift
+    by that factor. The startup line at `main.cpp:277` prints `real_rate` from
+    `rx_decim` rather than from `fpga_rx_decim * 256`, so the log hides it.
+
+    Not fixed here because there is no integer decimator for that combination:
+    122.88 MHz is not a multiple of 36000 * 256. The options are to refuse the
+    pairing the way airband does, to pick the nearest supported audio rate, or
+    to make the sample rate the FPGA actually delivers the value everything else
+    uses (which means auditing every place that assumes `snd_rate`). Needs a
+    decision on what the admin page should offer for 36 kHz, plus a tone
+    measurement on the receiver either way. A `tests/`-style check that
+    `clock % (snd_rate * 256) == 0` for every (range setting, audio rate) pair
+    the admin page offers is the cheapest layer that observes it.
+
+17. **Switching antenna clears the ADC dither setting.** `GPIO_ANNENNA_MASK`
+    (`zynq/peri.h:12`) is `0x7f`, which includes `GPIO_DITHER` (`1 << 6`), while
+    `ant_switch` only ever sets bits 0..5 (`ant_switch.cpp:44`, six channels).
+    `fpga_set_antenna()` (`zynq/peri.cpp:298`) does read/modify/write
+    `gpio &= ~GPIO_ANNENNA_MASK`, so every antenna change drops bit 6 and
+    disables "Enable ADC dithering" until something sets it again. The mask
+    should cover only the antenna bits. Needs confirmation on the receiver (the
+    native harness stubs these calls out), and the same read/modify/write is used
+    by pga/led/dither, so it is worth extracting that merge into one helper and
+    pinning it with a CTest that does not touch `/dev/zynqsdr`.
+
+18. **`extensions/DRM/dream/MSC/aacsuperframe.cpp` `numFrames - 1`.** Two places
+    subtract one from an unsigned frame count that is derived from
+    `audioFrame.size()`; if a frame is ever empty the count wraps and the loop
+    runs to a crash. The counters were made unsigned to match what they count,
+    but the empty-frame case is imported decoder behaviour and silencing it
+    without a recorded DRM stream to test against is a guess. Needs a DRM capture
+    (or a corpus test like the other `*_corpus` CTest cases) before changing it.
+
+19. **`rx/rx_sound.cpp` mixes a `u4_t` sequence with `int` `-1` sentinels.**
+    `s->seq` counts sound blocks and is `u4_t`; `squelch_on_seq` and
+    `overload_timer` use `-1` to mean "not open", so the timeout tests compare a
+    `u4_t` with an `int` sum and the casts are written out rather than the types
+    unified. `s->seq` is per connection and reset at connect (`rx_sound.cpp:264`)
+    and advances once per sound packet, so 2^31, the point at which the sentinels
+    and the sequence stop being distinguishable, is not a value a real session
+    reaches. It is recorded rather than cast away because the two domains really
+    are different, and a change to the packet size or a connection that survives
+    a re-pump would make it reachable. Either give the
+    timeouts their own "armed" flag or move the sequence to a domain that cannot
+    collide with the sentinel; both change sound-loop state, so they need a long
+    running-receiver check rather than a cast.
+
 ## Tests added while cleaning up
+
+The `%[substitution]` bounds in `web/web.cpp` are not pinned by a dedicated
+test, but `native_update` and `native_upload` load the admin page through a real
+browser and panic the server (assert(nl <= nsize), then `ERR_EMPTY_RESPONSE`) if
+the asset scan is bounded by the growing output copy instead of the asset length.
+That is what caught it here.
 
 `tests/native_upload_test.js` (CTest `native_upload`, needs `NATIVE_HARNESS=ON`)
 drives the admin AJAX upload endpoints through a real admin page, because the
@@ -240,6 +340,26 @@ usable. Review these if the preference is to delete the dead code instead:
 ## Behavior changes already made in the warning cleanup
 
 Listed here because they are not pure warning fixes and are worth a review:
+
+- `rx/rx_sound_cmd.cpp` rejects `SET squelch_tail` outside 0..10 s; a client used
+  to be able to set it negative, which made the squelch and overload-mute
+  timeouts never expire (item 1).
+- `extensions/Loran_C/loran_c.cpp` rejects a client channel outside 0..`NCH`-1
+  for the five `SET` commands that index `e->ch[]`, and `scope[]` is one entry
+  longer, which is what the bucket loop and the message length already assumed
+  (item 1).
+- `net/net.h INET4_DTOH()`/`INET4_DTON()` return `u4_t` now, so an address of
+  128.0.0.0 or above no longer comes out negative. No behaviour changes for the
+  private-network ranges in use, but any future range test above that address
+  would have been silently false (item 1).
+- `support/str.cpp kiwi_set_chars()` truncates an overlong value to the field
+  size instead of copying past it; `support/printf.cpp esnprintf()` rejects a
+  result exactly the size of the buffer instead of writing the NUL past it.
+  Neither has callers today (item 1).
+- `rx/wdsp/SAM_demod.cpp` and `extensions/CW_decoder/uhsdr_cw_decoder.cpp`
+  changed the type of a loop counter and of a clock deadline; both are no-ops for
+  the values callers pass, but they are type changes in the sound and CW paths
+  (item 1).
 
 - `%m`-based command parsing now goes through `kstr_sscanf()` (38 sites) so the
   fortify false positives disappear while fortify stays on elsewhere.
@@ -300,12 +420,14 @@ Listed here because they are not pure warning fixes and are worth a review:
   a failed websocket send produced a `ReferenceError` from the error handler
   instead of the diagnostic. It prints `msg` now (item 13).
 
-## Appendix: the `-Wsign-compare` sites
+## Appendix: the `-Wsign-compare` sites reviewed
 
-53 diagnostics at 50 distinct locations in first-party code (line numbers are
-from the current tree; a few files are compiled into both `websdr.bin` and a
-test TU, so some locations are reported twice). The one `-Wsign-compare` in
-`pkgs/sdrpp_server/sdrpp_server.cpp:534` is vendored and not listed.
+Resolved by item 1; kept so the review can check what was looked at. These were
+the 53 diagnostics at 50 distinct locations in first-party code (line numbers
+are from the tree before the sweep; a few files are compiled into both
+`websdr.bin` and a test TU, so some locations are reported twice). The one
+`-Wsign-compare` in `pkgs/sdrpp_server/sdrpp_server.cpp:534` is vendored and not
+listed.
 
 - `extensions/ALE_2G/ALE_2G.cpp`: 95
 - `extensions/CW_decoder/cw_decoder.cpp`: 88

@@ -36,6 +36,7 @@ Boston, MA  02110-1301, USA.
 #include "gps_.h"
 #include "leds.h"
 #include "non_block.h"
+#include "upnp.h"
 #include "eeprom.h"
 #include "rx_util.h"
 #include "rx_waterfall.h"
@@ -406,32 +407,34 @@ static bool ipinfo_json(int https, const char* url, const char* path, const char
 
 static int _UPnP_port_open(void* param) {
     nbcmd_args_t* args = (nbcmd_args_t*)param;
-    char* rp = kstr_sp(args->kstr);
-    int rtn = 0;
+    char* rp = (args->kstr == NULL) ? NULL : kstr_sp(args->kstr);
+    int rtn = upnp_result(rp);
 
-    if (args->kstr != NULL) {
+    if (rp != NULL)
         printf("UPnP: %s\n", rp);
-        if (strstr(rp, "code 718")) {
-            lprintf("UPnP: NAT port mapping in local network firewall/router already exists\n");
-            rtn = 3;
-        }
-        else if (strstr(rp, "is redirected to")) {
-            lprintf("UPnP: NAT port mapping in local network firewall/router created\n");
-            rtn = 1;
-        }
-        else if (strstr(rp, "UPNP_DeletePortMapping() returned :")) {
-            lprintf("UPnP: NAT port mapping in local network firewall/router deleted\n");
-            rtn = 7;
-        }
-        else {
-            lprintf("UPnP: No IGD UPnP local network firewall/router found\n");
-            lprintf("UPnP: See rx-888.com for help manually adding a NAT rule on your firewall/router\n");
-            rtn = 2;
-        }
-    }
-    else {
+
+    switch (rtn) {
+    case UPNP_ALREADY:
+        lprintf("UPnP: NAT port mapping in local network firewall/router already exists\n");
+        break;
+    case UPNP_CREATED:
+        lprintf("UPnP: NAT port mapping in local network firewall/router created\n");
+        break;
+    case UPNP_DELETED:
+        lprintf("UPnP: NAT port mapping in local network firewall/router deleted\n");
+        break;
+    case UPNP_NO_HELPER:
+        // nothing was asked of the router, so saying it has no IGD would be wrong
+        lprintf("UPnP: the upnpc helper is not installed, cannot add a NAT port mapping\n");
+        lprintf("UPnP: install miniupnpc, or turn off admin Network/Config -> auto NAT and add the rule manually\n");
+        break;
+    case UPNP_NO_IGD:
+        lprintf("UPnP: No IGD UPnP local network firewall/router found\n");
+        lprintf("UPnP: See rx-888.com for help manually adding a NAT rule on your firewall/router\n");
+        break;
+    default:
         lprintf("UPnP: command failed?\n");
-        rtn = 4;
+        break;
     }
 
     return rtn;

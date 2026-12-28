@@ -2147,6 +2147,36 @@ function network_auto_nat_status_poll()
 	ext_send('SET auto_nat_status_poll');
 }
 
+// The number the server sends is what one upnpc run amounted to
+// (net/upnp.h upnp_result(), pinned by tests/test_upnp.cpp). This line is the
+// only thing an operator sees about "auto NAT", so a run that never started has
+// to say so rather than blame the router.
+function network_auto_nat_status_cb(p)
+{
+	var el = w3_el('id-net-auto-nat-msg');
+	var msg, color, type = 'add';
+
+	switch (p) {
+		case 0: break;
+		case 1: msg = 'succeeded'; color = 'w3-green'; break;
+		case 2: msg = 'no device found'; color = 'w3-orange'; break;
+		case 3: msg = 'rule already exists'; color = 'w3-yellow'; break;
+		case 4: msg = 'command failed'; color = 'w3-red'; break;
+		case 5: msg = 'pending'; color = 'w3-yellow'; break;
+		case 6: msg = 'pending'; color = 'w3-yellow'; type = 'delete'; break;
+		case 7: msg = 'succeeded'; color = 'w3-green'; type = 'delete'; break;
+		case 8: msg = 'upnpc helper not installed'; color = 'w3-red'; break;
+		default: break;
+	}
+
+	if (p && el) {
+		el.innerHTML = '<header class="w3-container"><h5>Automatic '+ type +' of NAT rule on firewall / router: '+ msg +'</h5></header>';
+		w3_remove_then_add(el, network.auto_nat_color, color);
+		network.auto_nat_color = color;
+		w3_show_block(el);
+	}
+}
+
 function network_auto_nat_cb(path, idx, first)
 {
    if (first) return;
@@ -4169,29 +4199,7 @@ function admin_recv(data)
 			   break;
 
 			case "auto_nat":
-				var p = +param[1];
-				//console.log('auto_nat='+ p);
-				var el = w3_el('id-net-auto-nat-msg');
-				var msg, color, type = 'add';
-				
-				switch (p) {
-					case 0: break;
-					case 1: msg = 'succeeded'; color = 'w3-green'; break;
-					case 2: msg = 'no device found'; color = 'w3-orange'; break;
-					case 3: msg = 'rule already exists'; color = 'w3-yellow'; break;
-					case 4: msg = 'command failed'; color = 'w3-red'; break;
-					case 5: msg = 'pending'; color = 'w3-yellow'; break;
-					case 6: msg = 'pending'; color = 'w3-yellow'; type = 'delete'; break;
-					case 7: msg = 'succeeded'; color = 'w3-green'; type = 'delete'; break;
-					default: break;
-				}
-				
-				if (p && el) {
-					el.innerHTML = '<header class="w3-container"><h5>Automatic '+ type +' of NAT rule on firewall / router: '+ msg +'</h5></header>';
-					w3_remove_then_add(el, network.auto_nat_color, color);
-					network.auto_nat_color = color;
-					w3_show_block(el);
-				}
+				network_auto_nat_status_cb(+param[1]);
 				break;
 
 			case "log_msg_not_shown":

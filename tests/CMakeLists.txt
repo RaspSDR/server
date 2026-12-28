@@ -63,6 +63,13 @@ add_executable(test_port_check
 target_include_directories(test_port_check PRIVATE ${KIWI_INCLUDE_DIRS})
 add_test(NAME port_check COMMAND test_port_check)
 
+add_executable(test_upnp ${CMAKE_CURRENT_SOURCE_DIR}/test_upnp.cpp
+    "${UPSTREAM_DIR}/net/upnp.cpp")
+target_include_directories(test_upnp PRIVATE
+    ${KIWI_INCLUDE_DIRS}
+    "${UPSTREAM_DIR}/net")
+add_test(NAME upnp COMMAND test_upnp)
+
 add_executable(test_cfg_zero ${CMAKE_CURRENT_SOURCE_DIR}/test_cfg_zero.cpp
     "${UPSTREAM_DIR}/init/cfg.cpp"
     "${UPSTREAM_DIR}/init/jsmn_ext.cpp"
@@ -202,7 +209,7 @@ if(NODE_COMMAND)
     # browser-independent unit tests of the JavaScript shipped to clients
     foreach(js_test test_ctc test_acars_parser test_extension_frequency_offsets
                       test_ft8_fst4w_test test_update_channel_check
-                      test_port_check_status)
+                      test_port_check_status test_auto_nat_status)
         add_test(
             NAME js_${js_test}
             COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/${js_test}.js

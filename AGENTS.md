@@ -183,7 +183,11 @@ Important build behavior:
   diagnostics still tolerated in first-party code are listed in
   `KIWI_DEFERRED_WARNINGS` in `CMakeLists.txt` and tracked by number in
   `TODO-warnings.md`; remove the entry when its item is fixed rather than
-  adding new ones.
+  adding new ones. That list is currently empty.
+  `-Wsign-compare` is requested explicitly for C++ because `-Wall` enables that
+  group in GCC but not in clang. Compiler defaults differ in other groups too, so
+  neither the native GCC build nor the ARM clang build is sufficient on its own;
+  CI runs both.
 - `-DCMAKE_BUILD_TYPE=Debug` defines `DEBUG`, which is what compiles in the
   project `assert()`/`assert_*`/`D_PRF`/`D_STMT` macros from
   `support/kiwi_assert.h`. `Release`, the deployed configuration, has no

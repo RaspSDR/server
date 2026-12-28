@@ -50,6 +50,19 @@ typedef struct {
     u4_t coverage_hi_hz;
 } airband_clock_profile_t;
 
+// The audio rates the receiver can be asked for; kiwi.snd_rate indexes this.
+// The FPGA decimates the ADC clock by an integer multiple of 256, so only the
+// entries audio_rate_exact() accepts can be delivered without scaling the
+// audio. init/audio_rate.cpp.
+#define SND_RATE_COUNT 4
+extern const u4_t audio_rate_hz[SND_RATE_COUNT];
+
+// the FPGA decimation for a rate, or 0 if adc_hz cannot produce it exactly
+u4_t audio_rate_decim(u4_t adc_hz, int rate_index);
+bool audio_rate_exact(u4_t adc_hz, int rate_index);
+// the largest index at or below rate_index that adc_hz produces exactly, or -1
+int audio_rate_exact_index(u4_t adc_hz, int rate_index);
+
 // ADC clk generated from FPGA via Si5351
 #define ADC_CLOCK_NOM       adc_clock_hz // 66.6666 MHz 15.0 ns
 #define ADC_CLOCK_TYP       adc_clock_hz // typical 20 degC value

@@ -119,7 +119,7 @@ already sees every `.c` file in the tree.
    pool in `support/printf.cpp:183`.
 
    Now checked on the target: an ARM `Debug` cross build (`build-arm-dbg`)
-   compiles with `-Werror`, passes the 19 non-harness CTest cases under qemu,
+   compiles with `-Werror`, passes the 20 non-harness CTest cases under qemu,
    and ran on the WEB-888 receiver with a live client connection without
    triggering any assertion, which is what item 2 needed to find.
 
@@ -244,30 +244,48 @@ already sees every `.c` file in the tree.
     Pre-existing and unrelated to this cleanup, but it hides real admin errors
     in the log.
 
-16. **36 kHz audio in HF mode decimates to the wrong rate.** The airband path
-    computes the decimator from an integer clock and panics at startup when the
-    clock is not an exact multiple of `snd_rate * 256` (`main.cpp:263-271`), the
-    behaviour reported as the airband clock mismatch. The HF path still truncates:
-    `main.cpp:274` does `rx_decim = (int)(ADC_CLOCK_TYP / snd_rate)` and
+16. **36 kHz audio in HF mode decimates to the wrong rate - DONE, two follow-ups
+    left.** The airband path computed the decimator from an integer clock and
+    panicked at startup when the clock was not an exact multiple of
+    `snd_rate * 256` (`main.cpp:263-271`), the behaviour reported as the airband
+    clock mismatch (issue #95). The HF path truncated instead:
+    `rx_decim = (int)(ADC_CLOCK_TYP / snd_rate)` and
     `fpga_rx_decim = rx_decim / 256`. With the 122.88 MHz HF clock, 12 kHz and
-    24 kHz are exact (10240/40 and 5120/20) but 36 kHz gives 3413/13, so the
-    FPGA delivers `122880000 / (13 * 256)` = 36923 Hz, 2.6% above the 36 kHz the
-    rest of the server assumes. With "HF frequency range" set to 32 MHz (the
+    24 kHz are exact (10240/40 and 5120/20) but 36 kHz gave 3413/13, so the FPGA
+    delivered `122880000 / (13 * 256)` = 36923 Hz, 2.6% above the 36 kHz the rest
+    of the server assumed. With "HF frequency range" set to 32 MHz (the
     `adm.narrowband` setting, which halves the ADC clock at `init/clk.cpp:188`)
-    it is 1706/6, i.e. 40000 Hz instead of 36 kHz, 11% high.
-    Audio pitch, the waterfall frequency scale and the reported tuning all drift
-    by that factor. The startup line at `main.cpp:277` prints `real_rate` from
-    `rx_decim` rather than from `fpga_rx_decim * 256`, so the log hides it.
+    it was 1706/6, i.e. 40000 Hz instead of 36 kHz, 11% high. Audio pitch, the
+    waterfall frequency scale and the reported tuning all drift by that factor,
+    and `ext_update_get_sample_rateHz()` told extensions `adc_clock / rx_decim`
+    = 35997 Hz, a third number. The `real_rate=` startup field came from
+    `rx_decim` rather than `fpga_rx_decim * 256`, so the log hid it.
 
-    Not fixed here because there is no integer decimator for that combination:
-    122.88 MHz is not a multiple of 36000 * 256. The options are to refuse the
-    pairing the way airband does, to pick the nearest supported audio rate, or
-    to make the sample rate the FPGA actually delivers the value everything else
-    uses (which means auditing every place that assumes `snd_rate`). Needs a
-    decision on what the admin page should offer for 36 kHz, plus a tone
-    measurement on the receiver either way. A `tests/`-style check that
-    `clock % (snd_rate * 256) == 0` for every (range setting, audio rate) pair
-    the admin page offers is the cheapest layer that observes it.
+    Fixed: `init/audio_rate.cpp` makes "can this clock produce this rate exactly,
+    and with which FPGA decimation" one function, and `main.cpp` derives both
+    `fpga_rx_decim` and `rx_decim` from it for both modes. `rx_decim` is now
+    always `fpga_rx_decim * 256`, so the rate the audio path uses, the rate
+    extensions are given and the rate the FPGA delivers are one number. In HF a
+    rate the clock cannot produce falls back to the highest one it can at or
+    below the request (36 kHz -> 24 kHz; never up, because a wider bandwidth
+    costs CPU on the target and is not what was asked for), logs the substitution
+    and stores the rate it settled on so the admin page stops offering an
+    impossible pairing. Airband keeps refusing at startup, since there the clock
+    is chosen to fit the rate. The static_asserts in `init/clk.cpp` now pin the
+    four startup clocks, including that 36 kHz divides neither HF clock.
+
+    `tests/test_audio_rate.cpp` (CTest `audio_rate`) pins the whole
+    clock x rate matrix, the fallback never going up, and that a rounded
+    decimator really does deliver a rate nobody asked for.
+
+    Still open: the admin "Receiver bandwidth" selector still lists 36 kHz in HF
+    and only snaps back to 24 kHz at the next restart; filtering the choices in
+    `web/kiwi/admin.js` would duplicate the matrix in JavaScript and need a
+    browser test, so it is left as a UI decision. Making the delivered rate the
+    authoritative one everywhere (the third option) is the audit-every-user-of-
+    `snd_rate` refactor and is deliberately not done. And the receiver still owes
+    the tone measurement: a 1 kHz input must appear at 1 kHz in HF at 12/24 kHz
+    and in airband at both profiles.
 
 17. **Switching antenna clears the ADC dither setting - DONE, one receiver
     check left.** `GPIO_ANNENNA_MASK` was `0x7f`, which includes `GPIO_DITHER`

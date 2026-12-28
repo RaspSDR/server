@@ -49,6 +49,13 @@ target_include_directories(test_peri_gpio PRIVATE ${KIWI_INCLUDE_DIRS})
 target_compile_definitions(test_peri_gpio PRIVATE KIWI KIWISDR)
 add_test(NAME peri_gpio COMMAND test_peri_gpio)
 
+add_executable(test_audio_rate
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_audio_rate.cpp
+    "${UPSTREAM_DIR}/init/audio_rate.cpp"
+)
+target_include_directories(test_audio_rate PRIVATE ${KIWI_INCLUDE_DIRS})
+add_test(NAME audio_rate COMMAND test_audio_rate)
+
 add_executable(test_fst4w_reporter ${CMAKE_CURRENT_SOURCE_DIR}/test_fst4w_reporter.cpp
     "${UPSTREAM_DIR}/extensions/FT8/FST4WReporter.cpp")
 target_include_directories(test_fst4w_reporter PRIVATE

@@ -259,23 +259,39 @@ int main(int argc, char* argv[]) {
     else
         wf_chans = (signature >> 8) & 0x0f;
 
-    snd_rate = 12000 * (1 + kiwi.snd_rate);// * 2;
+    // The rate the audio path and the extensions are told about, and the
+    // decimation the FPGA is given, have to describe the same clock division.
+    // Anything else (the old HF branch rounded the decimator down) leaves the
+    // audio running at adc_clock / (fpga_rx_decim * 256) while everything else
+    // assumes the requested rate, i.e. every tone is scaled.
+    u4_t adc_hz = adc_clock_nominal_hz();
     if (kiwi.airband) {
-        u4_t adc_hz = adc_clock_nominal_hz();
-        u4_t decim_quantum = snd_rate * 256U;
-        if (adc_hz % decim_quantum != 0) {
+        // airband picked a clock that fits the rate (init/clk.cpp); if none did
+        // there is nothing to do but say so
+        if (!audio_rate_exact(adc_hz, kiwi.snd_rate)) {
             lprintf("airband: ADC clock %u is not divisible by audio decimation quantum %u\n",
-                adc_hz, decim_quantum);
+                adc_hz, audio_rate_hz[kiwi.snd_rate] * 256U);
             panic("airband ADC clock/audio rate mismatch");
         }
-        fpga_rx_decim = adc_hz / decim_quantum;
-        rx_decim = fpga_rx_decim * 256;
-    } else {
-        rx_decim = (int)(ADC_CLOCK_TYP / snd_rate);
-        fpga_rx_decim = rx_decim / 256;
+    } else if (!audio_rate_exact(adc_hz, kiwi.snd_rate)) {
+        int exact = audio_rate_exact_index(adc_hz, kiwi.snd_rate);
+        if (exact < 0)
+            panic("no audio rate divides the ADC clock");
+
+        lprintf("HF: %d kHz audio is not an exact subdivision of the %.3f MHz ADC clock, using %d kHz\n",
+            audio_rate_hz[kiwi.snd_rate] / 1000, adc_hz / 1.0e6, audio_rate_hz[exact] / 1000);
+        kiwi.snd_rate = exact;
+        // remember the rate actually running, so the admin page does not keep
+        // offering a pairing this clock cannot deliver
+        admcfg_set_int("snd_rate", kiwi.snd_rate);
+        admcfg_save_json(cfg_adm.json); // during init doesn't conflict with admin cfg
     }
+
+    snd_rate = (int) audio_rate_hz[kiwi.snd_rate];
+    fpga_rx_decim = (int) audio_rate_decim(adc_hz, kiwi.snd_rate);
+    rx_decim = fpga_rx_decim * 256;
     lprintf("firmware: rx_decim=%d fpga_decim=%d sndrate=%dkHz real_rate=%.3f\n",
-        rx_decim, fpga_rx_decim, snd_rate / 1000, ADC_CLOCK_TYP / rx_decim);
+        rx_decim, fpga_rx_decim, snd_rate / 1000, (double) adc_hz / rx_decim);
 
     bool no_wf = cfg_bool("no_wf", &err, CFG_OPTIONAL);
     if (err) no_wf = false;

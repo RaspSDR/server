@@ -45,7 +45,9 @@ static bool clk_printfs;
 
 double adc_clock_hz;
 
-static const airband_clock_profile_t airband_clock_profiles[AIRBAND_ADC_CLOCK_COUNT] = {
+// constexpr so the clock values can also be checked against the audio-rate
+// policy at compile time (below)
+static constexpr airband_clock_profile_t airband_clock_profiles[AIRBAND_ADC_CLOCK_COUNT] = {
     {
         "98.304 MHz",
         98304000,
@@ -65,6 +67,19 @@ static const airband_clock_profile_t airband_clock_profiles[AIRBAND_ADC_CLOCK_CO
         165888000
     }
 };
+
+// the clock values the audio-rate policy (init/audio_rate.cpp) and
+// tests/test_audio_rate.cpp assume, and the HF clocks: 36 kHz divides neither
+// 122.88 MHz nor the 61.44 MHz the "HF frequency range" setting gives.
+static_assert(airband_clock_profiles[AIRBAND_ADC_CLOCK_98_304].adc_hz == 98304000U, "98.304 MHz profile");
+static_assert(airband_clock_profiles[AIRBAND_ADC_CLOCK_110_592].adc_hz == 110592000U, "110.592 MHz profile");
+static_assert((u4_t) ADC_CLOCK_HF == 122880000U, "ADC_CLOCK_HF must stay 122.88 MHz");
+static_assert((u4_t)(ADC_CLOCK_HF / 2) == 61440000U, "half of ADC_CLOCK_HF must stay 61.44 MHz");
+static_assert(122880000U % (12000U * 256U) == 0, "122.88 MHz must support 12 kHz audio");
+static_assert(122880000U % (24000U * 256U) == 0, "122.88 MHz must support 24 kHz audio");
+static_assert(122880000U % (48000U * 256U) == 0, "122.88 MHz must support 48 kHz audio");
+static_assert(122880000U % (36000U * 256U) != 0, "36 kHz is not an exact HF rate");
+static_assert(61440000U % (36000U * 256U) != 0, "36 kHz is not an exact HF rate either");
 
 static_assert(98304000U % (12000U * 256U) == 0, "98.304 MHz must support 12 kHz audio");
 static_assert(98304000U % (24000U * 256U) == 0, "98.304 MHz must support 24 kHz audio");

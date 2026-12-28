@@ -397,6 +397,11 @@ and hardware errors remain visible:
 ssh -t root@web-888.local 'cd /root && ./websdr.bin'
 ```
 
+To stop it from another SSH session, use a pattern that does not match the SSH
+command itself, e.g. `pkill -f '[w]ebsdr.bin'`; plain `pkill -f websdr.bin`
+matches the remote shell's own command line and kills the rest of that command,
+leaving the restore half-done.
+
 Confirm FPGA and peripheral initialization, the expected receiver/waterfall
 channel counts, and the HTTP listener. From another terminal, verify `/status`
 and exercise the affected behavior through a real browser. For receiver or UI

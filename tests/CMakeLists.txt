@@ -63,6 +63,23 @@ add_executable(test_port_check
 target_include_directories(test_port_check PRIVATE ${KIWI_INCLUDE_DIRS})
 add_test(NAME port_check COMMAND test_port_check)
 
+add_executable(test_cfg_zero ${CMAKE_CURRENT_SOURCE_DIR}/test_cfg_zero.cpp
+    "${UPSTREAM_DIR}/init/cfg.cpp"
+    "${UPSTREAM_DIR}/init/jsmn_ext.cpp"
+    "${UPSTREAM_DIR}/support/str.cpp")
+target_include_directories(test_cfg_zero PRIVATE
+    ${KIWI_INCLUDE_DIRS}
+    "${UPSTREAM_DIR}/init"
+    "${UPSTREAM_DIR}/pkgs/jsmn"
+    "${UPSTREAM_DIR}/pkgs/sha256")
+target_compile_definitions(test_cfg_zero PRIVATE
+    KIWI KIWISDR
+    DIR_CFG="/root/config"
+    DIR_SAMPLES="/media/mmcblk0p1/config/samples"
+    CFG_PREFIX=""
+    BUILD_DIR="${PROJECT_BINARY_DIR}")
+add_test(NAME cfg_zero COMMAND test_cfg_zero)
+
 add_executable(test_timing_ticks
     ${CMAKE_CURRENT_SOURCE_DIR}/test_timing_ticks.cpp
     "${UPSTREAM_DIR}/support/timing.cpp"

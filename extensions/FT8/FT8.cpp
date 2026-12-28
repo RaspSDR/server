@@ -310,11 +310,9 @@ bool ft8_update_vars_from_config(bool called_at_init_or_restart)
         //printf("FT8 autorun: num_autorun=%d ft8.autorun=%d(non-preempt) rx_chans=%d\n", num_autorun, num_non_preempt, rx_chans);
     }
 
+    // both corrections are user entered and 0 is a legal value ("no
+    // correction"), so a stored 0 must be left alone (cf. b1a1b15 for dT_adj)
     ft8_conf.SNR_adj = cfg_default_int("ft8.SNR_adj", -22, &update_cfg);
-    if (ft8_conf.SNR_adj == 0) {    // update to new default
-        cfg_set_int("ft8.SNR_adj", -22);
-        update_cfg = true;
-    }
     ft8_conf.dT_adj = cfg_default_int("ft8.dT_adj", -1, &update_cfg);
 
     ft8_conf.GPS_update_grid = cfg_default_bool("ft8.GPS_update_grid", false, &update_cfg);

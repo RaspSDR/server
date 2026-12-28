@@ -201,11 +201,13 @@ list(SORT EXTENSIONS)
 SET(GEN_EXT_MAIN "// auto-generated file -- do not edit by hand\n")
 STRING(APPEND GEN_EXT_MAIN "void extint_init() {\n")
 
-if(${CMAKE_C_COMPILER} MATCHES "clang")
-    set(EXT_DEFINITIONS USE_CONSOLEIO USE_KIWI HFDL)
-else()
-    set(EXT_DEFINITIONS USE_CONSOLEIO USE_KIWI __UINT64_FMTx__="lld" HFDL)
-endif()
+# No compiler-specific 64-bit printf length modifier here: u64_t/s64_t are
+# unsigned/signed long long in types.h on every target, so the sources print
+# them with %llu/%lld directly. The __UINT64_FMTx__ that used to be defined for
+# GCC only is a clang predefined macro ("lx" on x86-64, "llx" on ARM32), which
+# is clang's uint64_t, not the project typedef, and printed the value in a
+# different base depending on the compiler.
+set(EXT_DEFINITIONS USE_CONSOLEIO USE_KIWI HFDL)
 
 set(EXT_INCLUDES
     "${UPSTREAM_DIR}/extensions/FT8/ft8_lib"

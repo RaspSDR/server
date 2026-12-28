@@ -61,12 +61,17 @@ typedef enum { IPV_NONE = 0,
                IPV6 = 6 } ipv46_e;
 
 // dot to host (little-endian) conversion
+// NB: the result is u4_t, not the int the shifts would produce. Addresses are
+// stored and compared as u4_t everywhere (net.ip4_pvt, conn_t, ip_lookup_t),
+// and an address with the top bit set (224.0.0.0/4 and above) would otherwise
+// become a negative int, making every "ip >= INET4_DTOH(...)" range test below
+// that address fail.
 #define INET4_DTOH(a, b, c, d) \
-    ((((a)&0xff) << 24) | (((b)&0xff) << 16) | (((c)&0xff) << 8) | ((d)&0xff))
+    ((((u4_t) (a) & 0xff) << 24) | (((u4_t) (b) & 0xff) << 16) | (((u4_t) (c) & 0xff) << 8) | ((u4_t) (d) & 0xff))
 
 // dot to network (big endian) conversion
 #define INET4_DTON(a, b, c, d) \
-    ((((d)&0xff) << 24) | (((c)&0xff) << 16) | (((b)&0xff) << 8) | ((a)&0xff))
+    ((((u4_t) (d) & 0xff) << 24) | (((u4_t) (c) & 0xff) << 16) | (((u4_t) (b) & 0xff) << 8) | ((u4_t) (a) & 0xff))
 
 // network (big endian) to host (little endian) conversion
 #define INET4_NTOH(u32) \

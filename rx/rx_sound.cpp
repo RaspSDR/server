@@ -280,7 +280,7 @@ void c2s_sound(void* param) {
     u4_t dx_update_seq = 0;
     bool masked = false, masked_area = false;
     bool allow_gps_tstamp = admcfg_bool("GPS_tstamp", NULL, CFG_REQUIRED);
-    int noise_pulse_last = 0;
+    u4_t noise_pulse_last = 0;   // timer_sec()
 
     u4_t rssi_p = 0;
     bool rssi_filled = false;
@@ -999,7 +999,10 @@ void c2s_sound(void* param) {
 
                     rtn_is_open = is_open;
                     if (!is_open) rtn_is_open = false;
-                    if (s->seq > s->squelch_on_seq + s->tail_delay) {
+                    // NB: squelch_on_seq is an int using -1 for "never opened" and
+                    // tail_delay is now clamped >= 0, so the sum cannot be negative;
+                    // compare it in the u4_t domain that s->seq lives in
+                    if (s->seq > (u4_t) (s->squelch_on_seq + s->tail_delay)) {
                         s->squelch_on_seq = -1;
                         rtn_is_open = false;
                     }
@@ -1025,7 +1028,8 @@ void c2s_sound(void* param) {
 #endif
                 overload_flag = (sMeter_dBm >= max_thr) ? true : false;
                 if (overload_before && !overload_flag) {
-                    if (s->seq > overload_timer + s->tail_delay + 1) {
+                    // NB: same -1 sentinel and clamped tail_delay as the squelch test above
+                    if (s->seq > (u4_t) (overload_timer + s->tail_delay + 1)) {
                         overload_timer = -1;
                         squelched_overload = false;
                     }

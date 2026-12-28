@@ -33,7 +33,7 @@ typedef struct {
 
     int n_camp;
     conn_t* camp_conn[N_CAMP];
-    u4_t camp_id[N_CAMP];
+    int camp_id[N_CAMP];        // the remote_port of each camping connection
 } rx_chan_t;
 
 extern rx_chan_t rx_channels[];

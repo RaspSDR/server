@@ -381,6 +381,13 @@ void rx_sound_cmd(conn_t* conn, double frate, int n, char* cmd) {
                     m_Squelch[rx_chan].SetSquelch(s->squelch, _squelch_param);
                 }
                 else {
+                    // tail_delay is added to the u4_t s->seq in rx_sound() for both the
+                    // squelch and the overload mute decay, so a negative or absurd tail
+                    // from the client turns those timeouts into "never expires"
+                    if (_squelch_param < 0.0 || _squelch_param > 10.0) {
+                        cprintf(conn, "Invalid squelch tail: %.2f (0..10s)\n", _squelch_param);
+                        break;
+                    }
                     float squelch_tail = _squelch_param;
                     s->tail_delay = roundf(squelch_tail * snd_rate / LOOP_BC);
                     s->squelch_on_seq = -1;

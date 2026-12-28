@@ -119,7 +119,7 @@ already sees every `.c` file in the tree.
    pool in `support/printf.cpp:183`.
 
    Now checked on the target: an ARM `Debug` cross build (`build-arm-dbg`)
-   compiles with `-Werror`, passes the 20 non-harness CTest cases under qemu,
+   compiles with `-Werror`, passes the 21 non-harness CTest cases under qemu,
    and ran on the WEB-888 receiver with a live client connection without
    triggering any assertion, which is what item 2 needed to find.
 
@@ -334,6 +334,28 @@ already sees every `.c` file in the tree.
     collide with the sentinel; both change sound-loop state, so they need a long
     running-receiver check rather than a cast.
 
+20. **The IQ stream per-block GPS timestamp has no tick source (issue #87).**
+    `rx/data_pump.cpp` stamps every buffer `rx->ticks[...] = 0` because nothing
+    supplies a tick value, while `rx/rx_sound.cpp` derives the GPS time in the IQ
+    header from `time_diff48(ticks, clk.ticks)`, `clk.ticks` being the counter
+    captured at the last GPS solution (`gps/gps.cpp` ← `fpga_read_pps()`). A zero
+    stamp is not a zero distance: the helper measures across the 48-bit wrap, so
+    the header claimed the block was up to 2^48 ticks (about 26 days of ADC
+    clock) from the solution, which `fmod()` folded into a plausible looking but
+    meaningless `gpssec`. The missing-stamp case is now explicit
+    (`time_diff48_stamp()`, CTest `timing_ticks`): an unstamped block is tagged
+    with the solution it was measured against, an error under a second because
+    the PPS task runs once per second, instead of days.
+
+    What is left is a hardware question for the FPGA/driver owner, not a code
+    one: does the current bitstream expose a sample tick counter the driver can
+    hand the data pump per buffer, and in what units? Until that is answered
+    `TDoA` stays out of the `EXTENSIONS` list in `CMakeLists.txt` (its
+    `extensions/TDoA/tdoa.cpp` and `web/extensions/TDoA/` assets are otherwise
+    present) and the `#if 0` comparison of consecutive stamps in
+    `rx/rx_sound.cpp` stays dead. Once the units are known, pin them with a test
+    that compares two channels stamps against the block count.
+
 ## Tests added while cleaning up
 
 The `%[substitution]` bounds in `web/web.cpp` are not pinned by a dedicated
@@ -341,6 +363,20 @@ test, but `native_update` and `native_upload` load the admin page through a real
 browser and panic the server (assert(nl <= nsize), then `ERR_EMPTY_RESPONSE`) if
 the asset scan is bounded by the growing output copy instead of the asset length.
 That is what caught it here.
+
+Three tests came out of the issue fixes rather than out of a warning:
+
+- `tests/test_peri_gpio.cpp` (CTest `peri_gpio`) compiles the real
+  `zynq/peri.cpp` against a fake `ioctl()` that keeps the GPIO word, so the
+  antenna/dither/PGA/LED merge is pinned without a device. Restoring the old
+  `0x7f` antenna mask makes it fail on the reported symptom (item 17).
+- `tests/test_audio_rate.cpp` (CTest `audio_rate`) pins which of the audio rates
+  each of the four startup clocks can produce exactly, that the HF fallback never
+  raises the rate, and that a rounded decimator really does deliver a rate nobody
+  asked for (item 16).
+- `tests/test_timing_ticks.cpp` (CTest `timing_ticks`) pins the 48-bit wrap
+  arithmetic and that an absent per-block tick stamp contributes no time offset
+  to the IQ header (item 20).
 
 `tests/native_upload_test.js` (CTest `native_upload`, needs `NATIVE_HARNESS=ON`)
 drives the admin AJAX upload endpoints through a real admin page, because the

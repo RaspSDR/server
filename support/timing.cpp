@@ -96,6 +96,13 @@ u64_t time_diff48(u64_t next, u64_t prev) {
     return diff;
 }
 
+u64_t time_diff48_stamp(u64_t stamp, u64_t solution_ticks) {
+    if (stamp == 0)
+        return 0;
+
+    return time_diff48(stamp, solution_ticks);
+}
+
 void spin_ms(u4_t msec) {
     u4_t tref = timer_ms(), diff;
 

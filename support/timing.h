@@ -36,6 +36,12 @@ u4_t time_diff(u4_t next, u4_t prev);
 s64_t time_diff_s(u4_t next, u4_t prev);
 u64_t time_diff48(u64_t next, u64_t prev);
 
+// The tick distance of a received data block from the counter value captured at
+// the last GPS solution. `stamp` is 0 when the block carries no tick at all,
+// which is the case today (rx/data_pump.cpp has no tick source), and measuring
+// from zero is not a small negative number but the rest of the 48-bit range.
+u64_t time_diff48_stamp(u64_t stamp, u64_t solution_ticks);
+
 void spin_ms(u4_t msec);
 void spin_us(u4_t usec);
 

@@ -539,8 +539,12 @@ void c2s_sound(void* param) {
             TYPECPX* in_samps_c = rx->in_samps[rx->rd_pos];
 
             // check 48-bit ticks counter timestamp in audio IQ stream
+            // The data pump has no per-buffer tick source yet and stamps 0, and
+            // time_diff48() measures that from zero through the 48-bit wrap:
+            // days of ADC clock, which fmod() folds into a plausible looking but
+            // meaningless gpssec. An unstamped block therefore gets no offset.
             const u64_t ticks = rx->ticks[rx->rd_pos];
-            const u64_t dt = time_diff48(ticks, clk.ticks); // time difference to last GPS solution
+            const u64_t dt = time_diff48_stamp(ticks, clk.ticks); // time difference to last GPS solution
 #if 0
 			static u64_t last_ticks[MAX_RX_CHANS] = {0};
 			static u4_t  tick_seq[MAX_RX_CHANS]   = {0};

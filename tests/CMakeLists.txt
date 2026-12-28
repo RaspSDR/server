@@ -56,6 +56,13 @@ add_executable(test_audio_rate
 target_include_directories(test_audio_rate PRIVATE ${KIWI_INCLUDE_DIRS})
 add_test(NAME audio_rate COMMAND test_audio_rate)
 
+add_executable(test_timing_ticks
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_timing_ticks.cpp
+    "${UPSTREAM_DIR}/support/timing.cpp"
+)
+target_include_directories(test_timing_ticks PRIVATE ${KIWI_INCLUDE_DIRS})
+add_test(NAME timing_ticks COMMAND test_timing_ticks)
+
 add_executable(test_fst4w_reporter ${CMAKE_CURRENT_SOURCE_DIR}/test_fst4w_reporter.cpp
     "${UPSTREAM_DIR}/extensions/FT8/FST4WReporter.cpp")
 target_include_directories(test_fst4w_reporter PRIVATE

@@ -79,11 +79,14 @@ async function stop() {
     serverProcess = null;
 }
 
+// the server binds the wildcard on both families, so the port has to be free
+// there too: a port held only on another interface is taken by the time the
+// server gets it
 async function unusedPort() {
     const probe = net.createServer();
     await new Promise((resolve, reject) => {
         probe.once('error', reject);
-        probe.listen(0, '127.0.0.1', resolve);
+        probe.listen(0, resolve);
     });
     const port = probe.address().port;
     await new Promise(resolve => probe.close(resolve));

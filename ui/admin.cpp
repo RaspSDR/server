@@ -35,6 +35,7 @@ Boston, MA  02110-1301, USA.
 #include "coroutines.h"
 #include "debug.h"
 #include "printf.h"
+#include "port_check.h"
 #include "cfg.h"
 #include "clk.h"
 #include "dx.h"
@@ -289,6 +290,28 @@ static void console_task(void* param) {
     }
 
 #undef NBUF
+}
+
+// One "is this address reachable from outside?" question asked of the
+// rx-888.com service. The answer goes to the admin Console so the request that
+// was made and the reply it produced can be seen next to the YES/NO the panel
+// shows.
+static int port_check_one(conn_t* conn, const char* host, int port) {
+    char* url = port_check_url(host, port);
+    if (url == NULL) {
+        clprintf(conn, "check_port_open: nothing to check for '%s:%d'\n", host? host : "", port);
+        return PORT_CHECK_UNKNOWN;
+    }
+
+    int status;
+    kstr_t* reply = curl_get_reply(url, 15, &status);
+    char* rp = (status < 0) ? NULL : kstr_sp(reply);
+    clprintf(conn, "check_port_open: %s -> %s\n", url, rp ? rp : "(no reply)");
+
+    int state = (rp == NULL) ? PORT_CHECK_UNKNOWN : port_check_state(rp);
+    kstr_free(reply);
+    kiwi_asfree(url);
+    return state;
 }
 
 bool DUC_enable_start, rev_enable_start;
@@ -725,26 +748,14 @@ void c2s_admin(void* param) {
                 // proxy always uses a fixed port number
                 int dom_sel = cfg_int("sdr_hu_dom_sel", NULL, CFG_REQUIRED);
                 int server_port = (dom_sel == DOM_SEL_REV) ? PROXY_SERVER_PORT : net.port_ext;
-                int status;
-                char* reply;
-                asprintf(&cmd_p, "www.rx-888.com/api/check_port_open?url=%s:%d", server_url, server_port);
-                reply = curl_get(cmd_p, 15, &status);
-                printf("check_port_open: %s\n", cmd_p);
-                kiwi_asfree(cmd_p);
-                if (reply == NULL || status < 0 || WEXITSTATUS(status) != 0) {
-                    printf("check_port_open: ERROR %p 0x%x\n", reply, status);
-                    status = -2;
-                }
-                else {
-                    char* rp = kstr_sp(reply);
-                    printf("check_port_open: <%s>\n", rp);
-                    status = -1;
-                    /* n = */ sscanf(rp, "status=%d", &status);
-                    // printf("check_port_open: n=%d status=0x%02x\n", n, status);
-                }
-                kstr_free(reply);
+
+                // the panel checks the two addresses it shows, so the second one
+                // has to be the address a site outside the LAN can actually reach
+                int dom_state = port_check_one(conn, server_url, server_port);
+                int ip_state = net.pub_valid ? port_check_one(conn, net.ip_pub, server_port) : PORT_CHECK_UNKNOWN;
+
+                send_msg(conn, SM_NO_DEBUG, "ADM check_port_status=%d", port_check_pack(dom_state, ip_state));
                 cfg_string_free(server_url);
-                send_msg(conn, SM_NO_DEBUG, "ADM check_port_status=%d", status);
                 continue;
             }
 

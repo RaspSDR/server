@@ -2115,10 +2115,15 @@ function network_port_open_init()
    // REMINDER: w3_do_when_rendered() returns immediately
    
    w3_do_when_cond(
-      function() { return isArg(config_net.pvt_ip); },
+      function() { return isArg(config_net.pub_ip); },
       function() {
+         // a site outside the LAN can only reach the public address, so this is
+         // the one that gets checked (the private address is unreachable there)
+         var port = (cfg.sdr_hu_dom_sel == connect_dom_sel.REV)? admin.proxy_port : adm.port_ext;
          w3_el('id-net-check-port-ip-q').innerHTML =
-            'http://'+ config_net.pvt_ip +':'+ adm.port_ext +' :';
+            (config_net.pub_ip != '')?
+               'http://'+ config_net.pub_ip +':'+ port +' :' :
+               '(no public IP address detected) :';
       }
    );
    // REMINDER: w3_do_when_cond() returns immediately
@@ -2152,18 +2157,23 @@ function network_auto_nat_cb(path, idx, first)
    ext_send_after_cfg_save('SET auto_nat_set');    // server inspects adm.auto_add_nat to add or delete NAT
 }
 
+// the server answers both questions in one byte, one nibble each, using the
+// PORT_CHECK_* values in net/port_check.h
+function network_port_status_s(state)
+{
+   if (state == 0) return 'YES';
+   if (state == 1) return 'NO';
+
+   // the remote site could not tell us: it either had no answer for the address
+   // we gave it or its own check failed, which is not the same as "closed"
+   return '?';
+}
+
 function network_check_port_status_cb(status)
 {
    console.log('network_check_port_status_cb status='+ status.toHex());
-   if (status < 0) {
-      w3_el('id-net-check-port-dom-s').innerHTML = 'Error checking port status';
-      w3_el('id-net-check-port-ip-s').innerHTML = 'Error checking port status';
-   } else {
-      var dom_status = status & 0xf0;
-      var ip_status = status & 0x0f;
-      w3_el('id-net-check-port-dom-s').innerHTML = dom_status? 'NO' : 'YES';
-      w3_el('id-net-check-port-ip-s').innerHTML = ip_status? 'NO' : 'YES';
-   }
+   w3_el('id-net-check-port-dom-s').innerHTML = network_port_status_s((status >> 4) & 0xf);
+   w3_el('id-net-check-port-ip-s').innerHTML = network_port_status_s(status & 0xf);
 }
 
 function net_port_open_cb()

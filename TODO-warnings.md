@@ -119,7 +119,7 @@ already sees every `.c` file in the tree.
    pool in `support/printf.cpp:183`.
 
    Now checked on the target: an ARM `Debug` cross build (`build-arm-dbg`)
-   compiles with `-Werror`, passes the 21 non-harness CTest cases under qemu,
+   compiles with `-Werror`, passes the 23 non-harness CTest cases under qemu,
    and ran on the WEB-888 receiver with a live client connection without
    triggering any assertion, which is what item 2 needed to find.
 
@@ -362,6 +362,31 @@ already sees every `.c` file in the tree.
     `rx/rx_sound.cpp` stays dead. Once the units are known, pin them with a test
     that compares two channels stamps against the block count.
 
+21. **The admin "Check port open" answer was invented, not read (issue #20).**
+    `ui/admin.cpp` asked `www.rx-888.com/api/check_port_open` with no scheme, so
+    the request got the front end's redirect page instead of the JSON API, and
+    then parsed the body with `sscanf(rp, "status=%d")`, a format the PHP service
+    that was replaced years ago used to answer with. Nothing in the reply ever
+    matched, so the panel said "Error checking port status" for every outcome,
+    including the successful ones the reporter in #20 knew were reachable. The
+    second half of the check asked about `net.ip_pvt`, the address on the far
+    side of the reporter's own router, which a remote site can never reach.
+    `net/port_check.cpp` now builds the https request and judges the body for
+    what it says (`isOpen` true/false) rather than for the status it arrived
+    with, `curl_get_reply()` keeps the body of an HTTP error so that is possible,
+    and both questions are about the two addresses the panel actually shows.
+    `tests/test_port_check.cpp` (CTest `port_check`) pins the request form, the
+    reply parsing and which nibble carries which answer;
+    `tests/test_port_check_status.js` (CTest `js_test_port_check_status`) pins
+    the browser half of the same contract.
+
+    What cannot be fixed from this repository: the service answers a probe it
+    could not complete with HTTP 500 and `Internal Server Error` rather than
+    `{"isOpen":false}` (checked against `example.com:80` = `{"isOpen":true}` and
+    `example.com:9` = 500). A port that is really closed therefore renders as
+    "?" and not "NO" here, because reporting the service's own failure as a
+    closed port would be a guess. That belongs to rx-888.com.
+
 ## Tests added while cleaning up
 
 The `%[substitution]` bounds in `web/web.cpp` are not pinned by a dedicated
@@ -383,6 +408,13 @@ Three tests came out of the issue fixes rather than out of a warning:
 - `tests/test_timing_ticks.cpp` (CTest `timing_ticks`) pins the 48-bit wrap
   arithmetic and that an absent per-block tick stamp contributes no time offset
   to the IQ header (item 20).
+- `tests/test_port_check.cpp` (CTest `port_check`) pins the "Check port open"
+  request URL and that a redirect page, an error page or a truncated answer all
+  mean "no answer" rather than "closed" (item 21).
+- `tests/test_port_check_status.js` (CTest `js_test_port_check_status`) runs
+  `web/kiwi/admin.js` in a `vm` context with the two answer cells stubbed, and
+  pins which nibble of the server's byte belongs to which address and how each
+  state is rendered. Restoring the old decoder fails it.
 
 `tests/native_upload_test.js` (CTest `native_upload`, needs `NATIVE_HARNESS=ON`)
 drives the admin AJAX upload endpoints through a real admin page, because the

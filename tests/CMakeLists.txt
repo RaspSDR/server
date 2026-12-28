@@ -56,6 +56,13 @@ add_executable(test_audio_rate
 target_include_directories(test_audio_rate PRIVATE ${KIWI_INCLUDE_DIRS})
 add_test(NAME audio_rate COMMAND test_audio_rate)
 
+add_executable(test_port_check
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_port_check.cpp
+    "${UPSTREAM_DIR}/net/port_check.cpp"
+)
+target_include_directories(test_port_check PRIVATE ${KIWI_INCLUDE_DIRS})
+add_test(NAME port_check COMMAND test_port_check)
+
 add_executable(test_timing_ticks
     ${CMAKE_CURRENT_SOURCE_DIR}/test_timing_ticks.cpp
     "${UPSTREAM_DIR}/support/timing.cpp"
@@ -177,7 +184,8 @@ find_program(NODE_COMMAND NAMES node)
 if(NODE_COMMAND)
     # browser-independent unit tests of the JavaScript shipped to clients
     foreach(js_test test_ctc test_acars_parser test_extension_frequency_offsets
-                      test_ft8_fst4w_test test_update_channel_check)
+                      test_ft8_fst4w_test test_update_channel_check
+                      test_port_check_status)
         add_test(
             NAME js_${js_test}
             COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/${js_test}.js

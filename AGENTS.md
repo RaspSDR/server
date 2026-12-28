@@ -414,10 +414,15 @@ process, change the setting in the admin UI, and launch `/root/websdr.bin`
 again. This exercises the startup-time configuration path while preserving
 SSH and network state.
 
-The uploaded binary is temporary. It remains available only until the receiver
-reboots, at which point the RAM-disk contents are discarded and the normal
-production image repopulates `/root`. Do not describe this procedure as a
-persistent deployment.
+The uploaded binary is temporary: `/etc/init.d/sdrd` `start_pre()` copies
+`/media/mmcblk0p1/websdr.bin` into the RAM disk, so removing the installed
+binary and starting the service is enough to get the production build back; no
+reboot is needed. `cp -u` does not replace a newer file, so the remove is
+required. The same `start_pre()` re-copies `/media/mmcblk0p1/config/` and
+restores the committed `/root/config` through `lbu`, so keep any test
+configuration edits in `/root/config` and expect the card copy to win at the
+next service start. A reboot also discards `/root`; do not describe either path
+as a persistent deployment.
 
 After testing, stop the foreground process. To continue running the temporary
 binary under supervision before a reboot, start `sdrd`:

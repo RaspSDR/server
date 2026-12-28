@@ -35,7 +35,6 @@ private:
     TYPEREAL m_DcAlpha;
     TYPEREAL m_NcoPhase;
     TYPEREAL m_NcoFreq;
-    TYPEREAL m_NcoAcc;
     TYPEREAL m_NcoLLimit;
     TYPEREAL m_NcoHLimit;
     TYPEREAL m_PllAlpha_P;
@@ -46,6 +45,7 @@ private:
     TYPEREAL m_SquelchAve;
     TYPEREAL m_SquelchAlpha;
 
+    // scratch buffer for the high-pass filtered audio in PerformFMSquelch()
     TYPEREAL m_OutBuf[MAX_SQBUF_SIZE];
 
     TYPEREAL m_DeemphasisAve;

@@ -145,12 +145,12 @@ void rx_common_init(conn_t* conn) {
 }
 
 bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
-    int i, j, k, n, seq;
+    int i, j, n;
     const char* stream_name = rx_streams[stream_type].uri;
     struct mg_connection* mc = conn->mc;
     char* sb;
     int slen;
-    bool ok, err;
+    bool err;
 
     if (mc == NULL) {
         // cprintf(conn, "### cmd but mc is null <%s>\n", cmd);
@@ -253,7 +253,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
             conn->awaitingPassword = true;
 
             char *type_m = NULL, *pwd_m = NULL, *ipl_m = NULL;
-            n = sscanf(cmd, "SET auth t=%16ms p=%256ms ipl=%256ms", &type_m, &pwd_m, &ipl_m);
+            n = kstr_sscanf(cmd, "SET auth t=%16ms p=%256ms ipl=%256ms", &type_m, &pwd_m, &ipl_m);
 
             if (pwd_m != NULL && strcmp(pwd_m, "#") == 0) {
                 kiwi_asfree(pwd_m);
@@ -470,6 +470,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
 
 #ifdef CRYPT_PW
             char *salt = NULL, *hash = NULL;
+            int seq;
 #endif
 
             bool pwd_not_required = false;
@@ -886,7 +887,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
 #define DX_DONE()
 #endif
 
-        dx_t *dp, *ldp, *upd;
+        dx_t *dp;
 
     // SECURITY: should be okay: checks for conn->auth_admin first
     case CMD_DX_UPD:
@@ -905,7 +906,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
 
             char *text_m, *notes_m, *params_m;
             text_m = notes_m = params_m = NULL;
-            n = sscanf(cmd, "SET DX_UPD g=%d f=%lf lo=%d hi=%d o=%d s=%d fl=%d b=%d e=%d i=%1024ms n=%1024ms p=%1024ms",
+            n = kstr_sscanf(cmd, "SET DX_UPD g=%d f=%lf lo=%d hi=%d o=%d s=%d fl=%d b=%d e=%d i=%1024ms n=%1024ms p=%1024ms",
                        &gid, &freq, &low_cut, &high_cut, &mkr_off, &sig_bw, &flags, &begin, &end, &text_m, &notes_m, &params_m);
             enum { DX_MOD_ADD = 12,
                    DX_DEL = 2 };
@@ -1107,7 +1108,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
     case CMD_DX_FILTER:
         if (kiwi_str_begins_with(cmd, "SET DX_FILTER")) {
             char *filter_ident_m, *filter_notes_m;
-            n = sscanf(cmd, "SET DX_FILTER i=%256ms n=%256ms c=%d w=%d g=%d",
+            n = kstr_sscanf(cmd, "SET DX_FILTER i=%256ms n=%256ms c=%d w=%d g=%d",
                        &filter_ident_m, &filter_notes_m, &conn->dx_filter_case, &conn->dx_filter_wild, &conn->dx_filter_grep);
             if (n != 5) return true;
 
@@ -1204,11 +1205,11 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
                 func = DX_ADM_SEARCH_FREQ;
                 db = DB_STORED;
             }
-            else if (sscanf(cmd, "SET MARKER idx=%d search_ident=%64ms", &idx1, &ident) == 2) {
+            else if (kstr_sscanf(cmd, "SET MARKER idx=%d search_ident=%64ms", &idx1, &ident) == 2) {
                 func = DX_ADM_SEARCH_IDENT;
                 db = DB_STORED;
             }
-            else if (sscanf(cmd, "SET MARKER idx=%d search_notes=%64ms", &idx1, &notes) == 2) {
+            else if (kstr_sscanf(cmd, "SET MARKER idx=%d search_notes=%64ms", &idx1, &notes) == 2) {
                 func = DX_ADM_SEARCH_NOTES;
                 db = DB_STORED;
             }
@@ -1860,7 +1861,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
 
             // if it's nothing but spaces the scanf fails and ident_user_m = NULL
             char* ident_user_m = NULL;
-            sscanf(cmd, "SET ident_user=%256ms", &ident_user_m);
+            kstr_sscanf(cmd, "SET ident_user=%256ms", &ident_user_m);
             bool noname = (ident_user_m == NULL || ident_user_m[0] == '\0');
             bool setUserIP = false;
 
@@ -1933,7 +1934,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
 
     case CMD_GEO_LOC: {
         char* geo_m = NULL;
-        n = sscanf(cmd, "SET geoloc=%127ms", &geo_m);
+        n = kstr_sscanf(cmd, "SET geoloc=%127ms", &geo_m);
         // cprintf(conn, "GEOLOC: n=%d cmd=<%s> geo_m=%p <%s>\n", n, cmd, geo_m, geo_m);
         if (n == 1) {
             kiwi_str_decode_inplace(geo_m);
@@ -1952,7 +1953,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
 
     case CMD_GEO_JSON: {
         char* geojson_m = NULL;
-        n = sscanf(cmd, "SET geojson=%256ms", &geojson_m);
+        n = kstr_sscanf(cmd, "SET geojson=%256ms", &geojson_m);
         if (n == 1) {
             kiwi_str_decode_inplace(geojson_m);
             // clprintf(conn, "SET geojson<%s>\n", geojson_m);
@@ -1964,7 +1965,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
 
     case CMD_BROWSER: {
         char* browser_m = NULL;
-        n = sscanf(cmd, "SET browser=%256m[^\n]", &browser_m);
+        n = kstr_sscanf(cmd, "SET browser=%256m[^\n]", &browser_m);
         if (n == 1) {
             kiwi_str_decode_inplace(browser_m);
             clprintf(conn, "browser: <%s>\n", browser_m);
@@ -2012,7 +2013,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
         if (kiwi_str_begins_with(cmd, "SET pref_export")) {
             kiwi_asfree(conn->pref_id);
             kiwi_asfree(conn->pref);
-            n = sscanf(cmd, "SET pref_export id=%64ms pref=%4096ms", &conn->pref_id, &conn->pref);
+            n = kstr_sscanf(cmd, "SET pref_export id=%64ms pref=%4096ms", &conn->pref_id, &conn->pref);
             if (n != 2) {
                 cprintf(conn, "pref_export n=%d\n", n);
                 return true;
@@ -2040,7 +2041,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
     case CMD_PREF_IMPORT: {
         if (kiwi_str_begins_with(cmd, "SET pref_import")) {
             kiwi_asfree(conn->pref_id);
-            n = sscanf(cmd, "SET pref_import id=%64ms", &conn->pref_id);
+            n = kstr_sscanf(cmd, "SET pref_import id=%64ms", &conn->pref_id);
             if (n != 1) {
                 cprintf(conn, "pref_import n=%d\n", n);
                 return true;
@@ -2247,7 +2248,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
     // kiwiclient still uses "SET geo=" which is shorter than the max_hash_len
     // so must be checked manually
     char* geo_m = NULL;
-    n = sscanf(cmd, "SET geo=%127ms", &geo_m);
+    n = kstr_sscanf(cmd, "SET geo=%127ms", &geo_m);
     if (n == 1) {
         kiwi_str_decode_inplace(geo_m);
         cprintf(conn, "recv geoloc from client: %s\n", geo_m);

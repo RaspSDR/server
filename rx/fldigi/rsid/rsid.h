@@ -92,7 +92,6 @@ protected:
 private:
     int rx_chan;
     snd_t* snd;
-    int tr;
 
     // Table of precalculated Reed Solomon symbols
     unsigned char* pCodes1;
@@ -123,15 +122,11 @@ private:
 
     bool bPrevTimeSliceValid;
     int iPrevDistance;
-    int iPrevBin;
-    int iPrevSymbol;
 
     int fft_buckets[RSID_NTIMES][RSID_FFT_SIZE];
 
     bool bPrevTimeSliceValid2;
     int iPrevDistance2;
-    int iPrevBin2;
-    int iPrevSymbol2;
 
     // resampler
     CAudioResample* ResampleObj;

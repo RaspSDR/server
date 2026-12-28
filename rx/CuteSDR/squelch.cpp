@@ -151,7 +151,9 @@ int CSquelch::PerformFMSquelch(int InLength, TYPEREAL* pInData, TYPEMONO16* pOut
     if (InLength > MAX_SQBUF_SIZE)
         return 0;
 
-    TYPEREAL sqbuf[MAX_SQBUF_SIZE];
+    // NB: use the per-object scratch buffer rather than a MAX_SQBUF_SIZE array
+    // on the (12 KiB) rx_sound coroutine stack.
+    TYPEREAL* sqbuf = m_OutBuf;
 
     // high pass filter to get the high frequency noise above the voice
     m_HpFir.ProcessFilter(InLength, pInData, sqbuf);

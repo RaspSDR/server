@@ -33,8 +33,8 @@ Boston, MA  02110-1301, USA.
 #include <stdlib.h>
 #include <stdarg.h>
 
+// nothing to prepare: c2s_mon() does all of the setup with its own connection
 void c2s_mon_setup(void* param) {
-    conn_t* conn_mon = (conn_t*)param;
 }
 
 void c2s_mon(void* param) {

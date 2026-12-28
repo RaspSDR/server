@@ -236,7 +236,7 @@ bool cRsId::search_amp(int& bin_out, int& symbol_out, unsigned char* pcode) {
 }
 
 void cRsId::apply(int iBin, int iSymbol, int extended) {
-    double rsidfreq = 0, currfreq = 0;
+    double rsidfreq = 0, currfreq __attribute__((unused)) = 0; // currfreq used only by the debug rcprintf below
     int n, mbin = NUM_MODES;
 
     int tblsize;
@@ -390,7 +390,7 @@ void cRsId::search(void) {
 void cRsId::receive(int len, TYPEMONO16* samps) {
     int i;
     if (len != FASTFIR_OUTBUF_SIZE) panic("len");
-    u4_t start = timer_ms();
+    u4_t start __attribute__((unused)) = timer_ms(); // used only by the timing printf below
 
     if (rsid_secondary_time_out > 0) {
         rsid_secondary_time_out -= 1.0 * len / ext_update_get_sample_rateHz(rx_chan);
@@ -419,5 +419,5 @@ void cRsId::receive(int len, TYPEMONO16* samps) {
         inptr -= RSID_FFT_SAMPLES;
     }
 
-    // u4_t now = timer_ms(); if ((tr & 0xf) == 0) printf("%.3f\n", TIME_DIFF_MS(now, start)); tr++;
+    // u4_t now = timer_ms(); static int tr; if ((tr++ & 0xf) == 0) printf("%.3f\n", TIME_DIFF_MS(now, start));
 }

@@ -187,7 +187,6 @@ void CNoiseProc::ProcessBlanker(int InLength, TYPECPX* pInData, TYPECPX* pOutDat
 void CNoiseProc::ProcessBlanker(int InLength, TYPEMONO16* pInData, TYPEMONO16* pOutData) {
     TYPEMONO16 new_samp;
     TYPEMONO16 oldest;
-    int msg = 0;
 
     for (int i = 0; i < InLength; i++) {
         new_samp = pInData[i];
@@ -211,7 +210,7 @@ void CNoiseProc::ProcessBlanker(int InLength, TYPEMONO16* pInData, TYPEMONO16* p
 
         if (MROUND(mag * m_Ratio) > m_MagAveSum_r) {
             m_BlankCounter = m_GateSamples;
-#if 0
+#ifdef NOISEPROC_BLANK_DEBUG
 			    m_Blanked++;
                 int now = timer_sec();
                 if (m_LastMsg != now) {

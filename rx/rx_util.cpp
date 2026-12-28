@@ -624,7 +624,7 @@ bool save_config(u2_t key, conn_t* conn, char* cmd) {
             }
         }
 
-        if ((n = sscanf(cmd, "%*s %*[^=]=%d %ms", &seq, &sb)) != 2) {
+        if ((n = kstr_sscanf(cmd, "%*s %*[^=]=%d %ms", &seq, &sb)) != 2) {
             printf("save_config: BAD DECODE n=%d \"%.32s\"\n", n, cmd);
             return true;
         }
@@ -653,7 +653,7 @@ bool save_config(u2_t key, conn_t* conn, char* cmd) {
             if (!rx_auth_okay(conn)) return true;
         }
 
-        if ((n = sscanf(cmd, "%*s %*[^=]=%d %ms", &seq, &sb)) != 2) {
+        if ((n = kstr_sscanf(cmd, "%*s %*[^=]=%d %ms", &seq, &sb)) != 2) {
             printf("save_config: BAD DECODE n=%d \"%.32s\"\n", n, cmd);
             return true;
         }
@@ -829,22 +829,30 @@ static void dump_info_handler(int arg) {
     sig_arm(SIGHUP, dump_info_handler);
 }
 
+#if 0
+// not registered any more; kept as a starting point for getting a backtrace at exit
 static void debug_exit_backtrace_handler(int arg) {
     panic("debug_exit_backtrace_handler");
 }
+#endif
 
+// build with -DDEBUG_SIGNAL_BACKTRACE to get a backtrace on a fatal signal
+#ifdef DEBUG_SIGNAL_BACKTRACE
 static void signal_handler(int signo) {
     kiwi_backtrace("Signal");
 
     signal(signo, SIG_DFL);
     raise(signo);
 }
+#endif
 
 
 void debug_init() {
     sig_arm(SIG_DEBUG, debug_dump_handler);
     sig_arm(SIGHUP, dump_info_handler);
-    // sig_arm(SIGSEGV, signal_handler);
+#ifdef DEBUG_SIGNAL_BACKTRACE
+    sig_arm(SIGSEGV, signal_handler);
+#endif
 }
 
 /**
@@ -1119,7 +1127,7 @@ static int dB_raw[WF_WIDTH];
  */
 int SNR_calc(SNR_meas_t* meas, int meas_type, int f_lo, int f_hi) {
     static int dB[WF_WIDTH];
-    int i, rv = 0, len = 0, masked = 0;
+    int i, rv = 0, len = 0;
     int b_lo = f_lo - freq_offset_kHz, b_hi = f_hi - freq_offset_kHz;
     int start = (float)WF_WIDTH * b_lo / ui_srate_kHz;
     int stop = (float)WF_WIDTH * b_hi / ui_srate_kHz;
@@ -1127,14 +1135,13 @@ int SNR_calc(SNR_meas_t* meas, int meas_type, int f_lo, int f_hi) {
 
     for (i = (int)start; i < stop; i++) {
         if (dB_raw[i] <= -190) {
-            masked++;
             continue; // disregard masked areas
         }
         dB[len] = dB_raw[i];
         len++;
     }
-    // printf("SNR_calc-%d base=%d:%d freq=%d:%d start/stop=%d/%d len=%d masked=%d\n",
-    //     meas_type, b_lo, b_hi, f_lo, f_hi, start, stop, len, masked);
+    // printf("SNR_calc-%d base=%d:%d freq=%d:%d start/stop=%d/%d len=%d\n",
+    //     meas_type, b_lo, b_hi, f_lo, f_hi, start, stop, len);
 
     if (len) {
         SNR_data_t* data = &meas->data[meas_type];
@@ -1182,7 +1189,7 @@ int SNR_calc(SNR_meas_t* meas, int meas_type, int f_lo, int f_hi) {
 int SNR_meas_tid;
 
 void SNR_meas_task(void* param) {
-    int i, j, n, len;
+    int i, j, n;
     static internal_conn_t iconn;
     TaskSleepSec(20);
 

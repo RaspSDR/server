@@ -55,7 +55,10 @@ Boston, MA  02110-1301, USA.
 #define conn_printf(fmt, ...) \
     printf(fmt, ##__VA_ARGS__)
 #else
-#define conn_printf(fmt, ...)
+// keep the arguments in the parse so they stay type checked and are not
+// reported as unused when the trace is off
+#define conn_printf(fmt, ...) \
+    do { if (0) printf(fmt, ##__VA_ARGS__); } while (0)
 #endif
 
 conn_t conns[N_CONNS];
@@ -127,7 +130,7 @@ void rx_enable(int chan, rx_chan_action_e action) {
 cfg_t cfg_ipl;
 
 void rx_server_init() {
-    int i, j;
+    int i;
 
     printf("RX N_CONNS %d conns %.3f MB\n", N_CONNS, (float)sizeof(conns) / M);
     conn_t* c = conns;
@@ -269,16 +272,16 @@ conn_t* rx_server_websocket(websocket_mode_e mode, struct mg_connection* mc, u4_
     bool isKiwi_UI = false, isNo_WF = false, isWF_conn = false;
     u64_t tstamp;
     char* uri_m = NULL;
-    if (sscanf(uri_ts, "kiwi/%lld/%256m[^\?]", &tstamp, &uri_m) == 2) {
+    if (kstr_sscanf(uri_ts, "kiwi/%lld/%256m[^\?]", &tstamp, &uri_m) == 2) {
         isKiwi_UI = true;
     }
-    else if (sscanf(uri_ts, "no_wf/%lld/%256m[^\?]", &tstamp, &uri_m) == 2) {
+    else if (kstr_sscanf(uri_ts, "no_wf/%lld/%256m[^\?]", &tstamp, &uri_m) == 2) {
         isKiwi_UI = true;
         isNo_WF = true;
     }
     else {
         // kiwiclient / kiwirecorder
-        if (sscanf(uri_ts, "%lld/%256m[^\?]", &tstamp, &uri_m) != 2) {
+        if (kstr_sscanf(uri_ts, "%lld/%256m[^\?]", &tstamp, &uri_m) != 2) {
             printf("bad URI_TS format\n");
             kiwi_asfree(uri_m);
             return NULL;

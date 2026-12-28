@@ -71,7 +71,9 @@ private:
     TYPEREAL m_Ratio;
     TYPEREAL m_MagAveSum;
     TYPEMONO16 m_MagAveSum_r;
+#ifdef NOISEPROC_BLANK_DEBUG
     int m_Blanked;
+#endif
     int m_LastMsg;
 };
 

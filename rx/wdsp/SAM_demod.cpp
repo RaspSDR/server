@@ -17,6 +17,7 @@
 #include "fir.h"
 
 #include <math.h>
+#include <string.h>
 
 //#define PN_F_DEBUG
 #ifdef PN_F_DEBUG
@@ -159,7 +160,14 @@ void wdsp_SAM_demod_init() {
 
 f32_t wdsp_SAM_carrier(int rx_chan) {
     f32_t carrier = wdsp_SAM[rx_chan].SAM_carrier;
-    if (isnan(carrier)) carrier = 0;
+
+    // The server is built with -ffast-math, which implies -ffinite-math-only, so
+    // isnan()/isinf() here can be folded away by the compiler. Test the exponent
+    // bits instead so that a diverged PLL is still reported as no carrier.
+    u4_t bits;
+    memcpy(&bits, &carrier, sizeof(bits));
+    if ((bits & 0x7f800000) == 0x7f800000) carrier = 0; // NaN or Inf
+
     return carrier;
 }
 
@@ -225,7 +233,9 @@ bool wdsp_SAM_demod(int rx_chan, int mode, u4_t SAM_mparam, int ns_out, TYPECPX*
         corr[I] = +ai + bq;
         corr[Q] = -bi + aq;
 
-        f32_t audio, audiou, audion;
+        // MODE_SAM without nulling and MODE_SAL/SAU produce only the lsb, so the
+        // usb and nulled accumulators must not be read as garbage below
+        f32_t audio, audiou = 0.0f, audion = 0.0f;
 
         switch (mode) {
         case MODE_SAM:

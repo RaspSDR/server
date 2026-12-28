@@ -218,18 +218,24 @@ void c2s_waterfall(void* param) {
     rx_common_init(conn);
     int rx_chan = conn->rx_channel;
     wf_inst_t* wf;
-    int i, j, k, n;
+    int i, j, n;
     // float adc_scale_samps = powf(2, -ADC_BITS);
 
     bool new_map = false, new_scale_mask = false;
     bool spectral_inversion = kiwi.spectral_inversion;
-    int wband = -1, _wband, zoom = -1, _zoom, scale = 1, _scale, _speed, cmap, aper, algo, _dvar, _pipe;
+    int zoom = -1, _zoom, _speed, cmap, aper, algo;
+#if 0
+    // used only by the disabled CMD_SET_BAND/CMD_SET_SCALE handlers below
+    int wband = -1, _wband, scale = 1, _scale;
+#endif
     float start = -1, _start, cf, aper_param;
     float samp_wait_us;
     float off_freq, off_freq_inv;
     float HZperStart = ui_srate / (WF_WIDTH << MAX_ZOOM);
     u64_t i_offset;
+#ifdef TR_WF_CMDS
     int tr_cmds = 0;
+#endif
     u4_t cmd_recv = 0;
     double adc_clock_corrected = 0;
     u4_t cfg_update_seq = 0;
@@ -366,7 +372,7 @@ void c2s_waterfall(void* param) {
 
 #define CIC1_DECIM 0x0001
 #define CIC2_DECIM 0x0100
-                        u2_t decim, r1, r2;
+                        u2_t decim, r1;
 
                         // NB: because we only use half of the FFT with CIC can zoom one level less
                         int zm1 = (WF_USING_HALF_CIC == 2) ? (zoom ? (zoom - 1) : 0) : zoom;
@@ -846,10 +852,10 @@ static void cleanup_wf(void* arg) {
 
 static void sample_wf(int rx_chan) {
     wf_inst_t* wf = &WF_SHMEM->wf_inst[rx_chan];
-    int k;
     fft_t* fft = &WF_SHMEM->fft_inst[rx_chan];
 
 #ifdef SHOW_MAX_MIN_IQ
+    int k;
     static void* IQi_state;
     static void* IQf_state;
     if (wf->new_map2) {
@@ -890,8 +896,6 @@ static void sample_wf(int rx_chan) {
 
     float* window = WF_SHMEM->window_function[wf->window_func];
 
-    int start, count;
-
     {
         int wf_chan = -1;
 
@@ -907,7 +911,6 @@ static void sample_wf(int rx_chan) {
 
             fpga_read_wf(wf_chan, fft->sample_data, sizeof(iq_t) * WF_C_NSAMPS);
             fpga_free_wf(wf_chan, rx_chan);
-            start = 0;
         }
         else if (wf->overlapped_sampling)
         {
@@ -917,7 +920,6 @@ static void sample_wf(int rx_chan) {
             for (int i = 0; i + n < WF_C_NSAMPS; i++)
                 fft->sample_data[0 + i] = fft->sample_data[n + i];
             fpga_read_wf(wf_chan, &fft->sample_data[WF_C_NSAMPS - n], sizeof(iq_t) * n);
-            start = WF_C_NSAMPS - n;
         }
         else {
             wf_chan = rx_chan;
@@ -926,7 +928,6 @@ static void sample_wf(int rx_chan) {
             fpga_reset_wf(wf_chan, false);
 
             fpga_read_wf(wf_chan, fft->sample_data, sizeof(iq_t) * WF_C_NSAMPS);
-            start = 0;
         }
     }
 
@@ -1046,7 +1047,7 @@ static void sample_wf(int rx_chan) {
 }
 
 static void aperture_auto(wf_inst_t* wf, u1_t* bp) {
-    int i, j, rx_chan = wf->rx_chan;
+    int i, rx_chan = wf->rx_chan;
     if (wf->need_autoscale <= wf->done_autoscale) return;
     bool single_shot = (wf->aper_algo == OFF);
 

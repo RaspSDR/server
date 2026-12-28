@@ -234,7 +234,7 @@ void c2s_sound(void* param) {
     rx_dpump_t* rx = &rx_dpump[rx_chan];
     iq_buf_t* iq = &RX_SHMEM->iq_buf[rx_chan];
 
-    int j, k, n;
+    int j, n;
 
     memset(s, 0, sizeof(snd_t));
     s->freq = s->mode = s->gen = s->squelch_on_seq = -1;
@@ -278,7 +278,7 @@ void c2s_sound(void* param) {
 
 
     u4_t dx_update_seq = 0;
-    bool masked = false, masked_area = false, check_masked = false;
+    bool masked = false, masked_area = false;
     bool allow_gps_tstamp = admcfg_bool("GPS_tstamp", NULL, CFG_REQUIRED);
     int noise_pulse_last = 0;
 

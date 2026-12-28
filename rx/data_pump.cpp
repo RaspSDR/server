@@ -56,7 +56,7 @@ static u2_t snd_seq;
 s4_t snd_data[MAX_RX_CHANS * 2 * MAX_NRX_SAMPS];
 
 static void snd_service() {
-    u4_t diff, moved = 0;
+    u4_t diff;
 
     evLatency(EC_EVENT, EV_DPUMP, 0, "DATAPUMP", "snd_service() BEGIN");
     do {
@@ -113,7 +113,7 @@ static void snd_service() {
 
         diff = 0;
 
-        evLatency(EC_EVENT, EV_DPUMP, 0, "DATAPUMP", evprintf("MOVED %d diff %d sto %d cur %d %.3f msec", moved, diff, stored, current, (timer_us() - last_run_us) / 1e3));
+        evLatency(EC_EVENT, EV_DPUMP, 0, "DATAPUMP", evprintf("diff %d sto %d cur %d %.3f msec", diff, stored, current, (timer_us() - last_run_us) / 1e3));
 
         if (dpump.force_reset) {
             if (!dpump.force_reset)

@@ -130,7 +130,7 @@ void rx_sound_cmd(conn_t* conn, double frate, int n, char* cmd) {
         double _freq, _locut, _hicut;
         int _mode;
         char* mode_m = NULL;
-        n = sscanf(cmd, "SET mod=%16ms low_cut=%lf high_cut=%lf freq=%lf param=%d", &mode_m, &_locut, &_hicut, &_freq, &s->mparam);
+        n = kstr_sscanf(cmd, "SET mod=%16ms low_cut=%lf high_cut=%lf freq=%lf param=%d", &mode_m, &_locut, &_hicut, &_freq, &s->mparam);
         if (n == 4 || n == 5) {
             did_cmd = true;
             // cprintf(conn, "SND f=%.3f lo=%.3f hi=%.3f mode=%s\n", _freq, _locut, _hicut, mode_m);
@@ -404,9 +404,15 @@ void rx_sound_cmd(conn_t* conn, double frate, int n, char* cmd) {
         break;
 
     case CMD_NB_ALGO:
-        n = sscanf(cmd, "SET nb algo=%d", &s->nb_algo);
+        int nb_algo;
+        n = sscanf(cmd, "SET nb algo=%d", &nb_algo);
         if (n == 1) {
+            if (nb_algo < NB_OFF || nb_algo > NB_WILD) {
+                cprintf(conn, "Invalid NB algorithm: %d\n", nb_algo);
+                break;
+            }
             did_cmd = true;
+            s->nb_algo = nb_algo;
             // cprintf(conn, "nb: algo=%d\n", s->nb_algo);
             memset(s->nb_enable, 0, sizeof(s->nb_enable));
             memset(wf->nb_enable, 0, sizeof(wf->nb_enable));
@@ -436,6 +442,10 @@ void rx_sound_cmd(conn_t* conn, double frate, int n, char* cmd) {
     case CMD_NB_TYPE:
         if (sscanf(cmd, "SET nb type=%d en=%d", &n_type, &n_en) == 2) {
             did_cmd = true;
+            if (n_type < NB_BLANKER || n_type >= NOISE_TYPES || (n_en != 0 && n_en != 1)) {
+                cprintf(conn, "Invalid NB enable: type=%d en=%d\n", n_type, n_en);
+                break;
+            }
             // cprintf(conn, "nb: type=%d en=%d\n", n_type, n_en);
             s->nb_enable[n_type] = n_en;
             wf->nb_enable[n_type] = n_en;
@@ -445,6 +455,15 @@ void rx_sound_cmd(conn_t* conn, double frate, int n, char* cmd) {
             if (sscanf(cmd, "SET nb type=%d param=%d pval=%f", &n_type, &n_param, &n_pval) == 3) {
             did_cmd = true;
             // cprintf(conn, "nb: type=%d param=%d pval=%.9f\n", n_type, n_param, n_pval);
+            // NB: the NB_WILD taps/samples values size the buffers used by
+            // nb_Wild_init()/nb_Wild_inner(), so keep them in the range the web UI produces
+            if (n_type < NB_BLANKER || n_type >= NOISE_TYPES ||
+                n_param < 0 || n_param >= NOISE_PARAMS ||
+                (n_type == NB_BLANKER && n_param == NB_TAPS && !(n_pval >= 1 && n_pval <= NB_WILD_MAX_TAPS)) ||
+                (n_type == NB_BLANKER && n_param == NB_SAMPLES && !(n_pval >= 1 && n_pval <= NB_WILD_MAX_IMPULSE_LEN))) {
+                cprintf(conn, "Invalid NB parameter: type=%d param=%d value=%f\n", n_type, n_param, n_pval);
+                break;
+            }
             s->nb_param[n_type][n_param] = n_pval;
 
             if (s->nb_algo == NB_STD || n_type == NB_CLICK) {

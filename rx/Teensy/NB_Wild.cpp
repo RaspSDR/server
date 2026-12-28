@@ -20,8 +20,8 @@ struct nb_Wild_t {
     s1_t taps;
     s1_t impulse_samples;
 
-#define MAX_ORDER       40 // aka taps
-#define MAX_IMPULSE_LEN 41
+#define MAX_ORDER       NB_WILD_MAX_TAPS // aka taps
+#define MAX_IMPULSE_LEN NB_WILD_MAX_IMPULSE_LEN
 #define MAX_PL          ((MAX_IMPULSE_LEN - 1) / 2)
 
 #define WORKING_BUFFER
@@ -41,6 +41,16 @@ void nb_Wild_init(int rx_chan, TYPEREAL nb_param[NOISE_PARAMS]) {
     w->thresh = nb_param[NB_THRESH];
     w->taps = (s1_t)nb_param[NB_TAPS];
     w->impulse_samples = (s1_t)nb_param[NB_SAMPLES];
+
+    // NB: taps and impulse_samples determine the sizes of the local buffers in
+    // nb_Wild_inner() and of the fixed buffers in nb_Wild_t, so a value outside
+    // the range the web UI can send must not be used.
+    if (w->taps < 1 || w->taps > MAX_ORDER || w->impulse_samples < 1 || w->impulse_samples > MAX_IMPULSE_LEN) {
+        real_printf("NB_WILD: ignoring taps=%d samples=%d (must be 1..%d and 1..%d)\n",
+            w->taps, w->impulse_samples, MAX_ORDER, MAX_IMPULSE_LEN);
+        w->taps = 10;
+        w->impulse_samples = 7; // the rx_init.cpp defaults
+    }
     // printf("nb_Wild_init: thresh=%.1e taps=%d samples=%d\n", w->thresh, w->taps, w->impulse_samples);
 }
 
@@ -61,13 +71,21 @@ void nb_Wild_inner(int rx_chan, int nsamps, f32_t* samps) {
     nb_Wild_t* w = &nb_Wild[rx_chan];
     // printf("nb_Wild_inner: thresh=%.2f taps=%d samples=%d\n", w->thresh, w->taps, w->impulse_samples);
 
+    // NB: all buffers below are sized by the MAX_* limits rather than by the
+    // runtime order/impulse_length/nsamps (a VLA is a Clang extension in C++).
+    // nb_Wild_init() and nb_Wild_process() reject values outside those limits.
+    if (nsamps > FASTFIR_OUTBUF_SIZE) {
+        real_printf("NB_WILD: ignoring nsamps=%d > %d\n", nsamps, FASTFIR_OUTBUF_SIZE);
+        return;
+    }
+
     u4_t impulse_length = w->impulse_samples | 1; // must be odd
     u4_t PL = (impulse_length - 1) / 2;           // has to be (impulse_length-1)/2
     int order = w->taps;                          // lpc's order
-    f32_t lpcs[order + 1];                        // we reserve one more than "order" because of a leading "1"
-    f32_t reverse_lpcs[order + 1];                // this takes the reversed order lpc coefficients
-    f32_t firStateF32[nsamps + order];
-    f32_t tempsamp[nsamps];
+    f32_t lpcs[MAX_ORDER + 1];                    // we reserve one more than "order" because of a leading "1"
+    f32_t reverse_lpcs[MAX_ORDER + 1];            // this takes the reversed order lpc coefficients
+    f32_t firStateF32[FASTFIR_OUTBUF_SIZE + MAX_ORDER];
+    f32_t tempsamp[FASTFIR_OUTBUF_SIZE];
     f32_t sigma2; // taking the variance of the input
     f32_t lpc_power;
 #define N_IMPULSE_COUNT 20
@@ -75,12 +93,12 @@ void nb_Wild_inner(int rx_chan, int nsamps, f32_t* samps) {
     int search_pos = 0;
     int impulse_count = 0;
 
-    f32_t R[order + 1]; // takes the autocorrelation results
+    f32_t R[MAX_ORDER + 1]; // takes the autocorrelation results
     f32_t k, alfa;
 
-    f32_t any[order + 1]; // some internal buffers for the levinson durben algorithm
+    f32_t any[MAX_ORDER + 1]; // some internal buffers for the levinson durben algorithm
 
-    f32_t Wfw[impulse_length], Wbw[impulse_length]; // taking linear windows for the combination of fwd and bwd
+    f32_t Wfw[MAX_IMPULSE_LEN], Wbw[MAX_IMPULSE_LEN]; // taking linear windows for the combination of fwd and bwd
 
     f32_t s;
 
@@ -185,8 +203,8 @@ void nb_Wild_inner(int rx_chan, int nsamps, f32_t* samps) {
     arm_negate_f32(&lpcs[1], &lpcs[1], order);
     arm_negate_f32(&reverse_lpcs[0], &reverse_lpcs[0], order);
 
-    f32_t Rfw[impulse_length + order]; // takes the forward predicted audio restoration
-    f32_t Rbw[impulse_length + order]; // takes the backward predicted audio restoration
+    f32_t Rfw[MAX_IMPULSE_LEN + MAX_ORDER]; // takes the forward predicted audio restoration
+    f32_t Rbw[MAX_IMPULSE_LEN + MAX_ORDER]; // takes the backward predicted audio restoration
 
     for (int j = 0; j < impulse_count; j++) {
         // we have to copy some samples from the original signal as
@@ -251,7 +269,12 @@ void nb_Wild_inner(int rx_chan, int nsamps, f32_t* samps) {
 
 void nb_Wild_process(int rx_chan, int nsamps, TYPEMONO16* inputsamples, TYPEMONO16* outputsamples) {
     int i;
-    TYPEREAL samps[nsamps];
+    TYPEREAL samps[FASTFIR_OUTBUF_SIZE];
+
+    if (nsamps > FASTFIR_OUTBUF_SIZE) {
+        real_printf("NB_WILD: ignoring nsamps=%d > %d\n", nsamps, FASTFIR_OUTBUF_SIZE);
+        return;
+    }
 
     for (i = 0; i < nsamps; i++) samps[i] = inputsamples[i];
     nb_Wild_inner(rx_chan, nsamps, samps);

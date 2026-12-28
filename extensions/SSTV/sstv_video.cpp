@@ -275,7 +275,7 @@ bool sstv_video_get(sstv_chan_t *e, const char *from, int Skip, bool Redraw)
             SSTV_FFTW_EXECUTE(e->fft.Plan1024);
             NextTask("sstv FFT sync");
 
-            for (i=GET_BIN(1500+e->pic.HeaderShift,FFTLen); i<=GET_BIN(2300+e->pic.HeaderShift, FFTLen); i++)
+            for (i=(int) GET_BIN(1500+e->pic.HeaderShift,FFTLen); i<=(int) GET_BIN(2300+e->pic.HeaderShift, FFTLen); i++)
                 Praw += POWER(e->fft.out1k[i]);
 
             for (i=SyncTargetBin-1; i<=SyncTargetBin+1; i++)
@@ -287,7 +287,7 @@ bool sstv_video_get(sstv_chan_t *e, const char *from, int Skip, bool Redraw)
             // If there is more than twice the amount of power per Hz in the
             // sync band than in the video band, we have a sync signal here
             //assert_array_dim(SyncSampleNum, e->HasSync_len);
-            if (/* SyncSampleNum >= 0 && */ SyncSampleNum < e->HasSync_len) {
+            if (/* SyncSampleNum >= 0 && */ SyncSampleNum < (u4_t) e->HasSync_len) {
                 e->HasSync[SyncSampleNum] = (Psync > 2*Praw)? true:false;
             } else {
                 lprintf("SSTV: HasSync SET mode=%d SyncSampleNum=%d HasSync_len=%d\n",
@@ -315,16 +315,16 @@ bool sstv_video_get(sstv_chan_t *e, const char *from, int Skip, bool Redraw)
             // Calculate video-plus-noise power (1500-2300 Hz)
     
             Pvideo_plus_noise = 0;
-            for (n = GET_BIN(1500+e->pic.HeaderShift, FFTLen); n <= GET_BIN(2300+e->pic.HeaderShift, FFTLen); n++)
+            for (n = (int) GET_BIN(1500+e->pic.HeaderShift, FFTLen); n <= (int) GET_BIN(2300+e->pic.HeaderShift, FFTLen); n++)
                 Pvideo_plus_noise += POWER(e->fft.out1k[n]);
     
             // Calculate noise-only power (400-800 Hz + 2700-3400 Hz)
     
             Pnoise_only = 0;
-            for (n = GET_BIN(400+e->pic.HeaderShift,  FFTLen); n <= GET_BIN(800+e->pic.HeaderShift, FFTLen);  n++)
+            for (n = (int) GET_BIN(400+e->pic.HeaderShift,  FFTLen); n <= (int) GET_BIN(800+e->pic.HeaderShift, FFTLen);  n++)
                 Pnoise_only += POWER(e->fft.out1k[n]);
     
-            for (n = GET_BIN(2700+e->pic.HeaderShift, FFTLen); n <= GET_BIN(3400+e->pic.HeaderShift, FFTLen); n++)
+            for (n = (int) GET_BIN(2700+e->pic.HeaderShift, FFTLen); n <= (int) GET_BIN(3400+e->pic.HeaderShift, FFTLen); n++)
                 Pnoise_only += POWER(e->fft.out1k[n]);
     
             // Bandwidths
@@ -376,7 +376,7 @@ bool sstv_video_get(sstv_chan_t *e, const char *from, int Skip, bool Redraw)
             // Apply window function
             
             WinLength = HannLens[WinIdx];
-            for (i = 0; i < WinLength; i++)
+            for (i = 0; i < (int) WinLength; i++)
                 e->fft.in1k[i] = e->pcm.Buffer[e->pcm.WindowPtr + i - WinLength/2] / 32768.0 * Hann(WinIdx,i);
     
             SSTV_FFTW_EXECUTE(e->fft.Plan1024);
@@ -385,7 +385,7 @@ bool sstv_video_get(sstv_chan_t *e, const char *from, int Skip, bool Redraw)
             MaxBin = 0;
           
             // Find the bin with most power
-            for (n = GET_BIN(1500 + e->pic.HeaderShift, FFTLen) - 1; n <= GET_BIN(2300 + e->pic.HeaderShift, FFTLen) + 1; n++) {
+            for (n = (int) GET_BIN(1500 + e->pic.HeaderShift, FFTLen) - 1; n <= (int) GET_BIN(2300 + e->pic.HeaderShift, FFTLen) + 1; n++) {
                 assert(n < 1024);
                 Power[n] = POWER(e->fft.out1k[n]);
                 if (MaxBin == 0 || Power[n] > Power[MaxBin]) MaxBin = n;

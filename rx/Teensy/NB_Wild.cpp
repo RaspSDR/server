@@ -109,7 +109,9 @@ void nb_Wild_inner(int rx_chan, int nsamps, f32_t* samps) {
 
     // generating 2 windows for the combination of the 2 predictors
     // will be a constant window later
-    for (i = 0; i < impulse_length; i++) {
+    // impulse_length is bounded by MAX_IMPULSE_LEN above, so the int loop
+    // counter and the u4_t length can be compared directly
+    for (i = 0; i < (int) impulse_length; i++) {
         Wbw[i] = 1.0 * i / (impulse_length - 1);
         Wfw[impulse_length - i - 1] = Wbw[i];
     }
@@ -235,7 +237,7 @@ void nb_Wild_inner(int rx_chan, int nsamps, f32_t* samps) {
 #endif
         }
 
-        for (i = 0; i < impulse_length; i++) { // now we calculate the forward and backward predictions
+        for (i = 0; i < (int) impulse_length; i++) { // now we calculate the forward and backward predictions
             arm_dot_prod_f32(&reverse_lpcs[0], &Rfw[i], order, &Rfw[i + order]);
             arm_dot_prod_f32(&lpcs[1], &Rbw[impulse_length - i], order, &Rbw[impulse_length - i - 1]);
         }

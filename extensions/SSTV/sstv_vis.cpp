@@ -62,11 +62,11 @@ u1_t sstv_get_vis(sstv_chan_t *e)
         
         // Find the bin with most power
         MaxBin = 0;
-        for (i = 0; i <= GET_BIN(6000, FFTLen); i++) {
+        for (i = 0; i <= (int) GET_BIN(6000, FFTLen); i++) {
             assert_array_dim(i, N_POWER);
             Power[i] = POWER(e->fft.out2k[i]);
             assert_array_dim(MaxBin, N_POWER);
-            if ((i >= GET_BIN(500,FFTLen) && i < GET_BIN(3300,FFTLen)) && (MaxBin == 0 || Power[i] > Power[MaxBin]))
+            if ((i >= (int) GET_BIN(500,FFTLen) && i < (int) GET_BIN(3300,FFTLen)) && (MaxBin == 0 || Power[i] > Power[MaxBin]))
                 MaxBin = i;
         }
         

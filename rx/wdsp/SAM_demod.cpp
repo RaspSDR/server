@@ -185,7 +185,9 @@ bool wdsp_SAM_demod(int rx_chan, int mode, u4_t SAM_mparam, int ns_out, TYPECPX*
     bool DC_block = SAM_mparam & DC_BLOCK;
     // real_printf("%s%s", fade_leveler? "f":"", DC_block? "D":""); fflush(stdout);
 
-    for (u4_t i = 0; i < ns_out; i++) {
+    // NB: i is the sample index of the int ns_out count; as a u4_t it would
+    // run the loop 2^32 times if ns_out were ever negative
+    for (int i = 0; i < ns_out; i++) {
 
         f32_t err_sin;
         f32_t err_cos;

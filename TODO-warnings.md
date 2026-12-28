@@ -119,7 +119,7 @@ already sees every `.c` file in the tree.
    pool in `support/printf.cpp:183`.
 
    Now checked on the target: an ARM `Debug` cross build (`build-arm-dbg`)
-   compiles with `-Werror`, passes the 18 non-harness CTest cases under qemu,
+   compiles with `-Werror`, passes the 19 non-harness CTest cases under qemu,
    and ran on the WEB-888 receiver with a live client connection without
    triggering any assertion, which is what item 2 needed to find.
 
@@ -269,16 +269,30 @@ already sees every `.c` file in the tree.
     `clock % (snd_rate * 256) == 0` for every (range setting, audio rate) pair
     the admin page offers is the cheapest layer that observes it.
 
-17. **Switching antenna clears the ADC dither setting.** `GPIO_ANNENNA_MASK`
-    (`zynq/peri.h:12`) is `0x7f`, which includes `GPIO_DITHER` (`1 << 6`), while
-    `ant_switch` only ever sets bits 0..5 (`ant_switch.cpp:44`, six channels).
-    `fpga_set_antenna()` (`zynq/peri.cpp:298`) does read/modify/write
-    `gpio &= ~GPIO_ANNENNA_MASK`, so every antenna change drops bit 6 and
-    disables "Enable ADC dithering" until something sets it again. The mask
-    should cover only the antenna bits. Needs confirmation on the receiver (the
-    native harness stubs these calls out), and the same read/modify/write is used
-    by pga/led/dither, so it is worth extracting that merge into one helper and
-    pinning it with a CTest that does not touch `/dev/zynqsdr`.
+17. **Switching antenna clears the ADC dither setting - DONE, one receiver
+    check left.** `GPIO_ANNENNA_MASK` was `0x7f`, which includes `GPIO_DITHER`
+    (`1 << 6`), while `ant_switch` only ever sets bits 0..5
+    (`ant_switch.cpp:44`, six channels). `fpga_set_antenna()` did read/modify/
+    write `gpio &= ~GPIO_ANNENNA_MASK`, so every antenna change dropped bit 6 and
+    disabled "Enable ADC dithering" until something set it again.
+
+    Fixed: the mask is spelled out from the six antenna bits as
+    `GPIO_ANTENNA_MASK` (the misspelled name is gone), and antenna, dither, PGA
+    and LED all go through one `fpga_set_gpio(clear, set)` that reads the word,
+    merges only the bits that caller owns with `peri_gpio_merge()`, and writes it
+    back. The antenna command masks its argument too, so it cannot reach the
+    function bits even if a caller passes them. A failed read now returns without
+    writing anything, because the current word is unknown and writing one back
+    would move the antenna, dither, PGA and LED bits at random.
+
+    `tests/test_peri_gpio.cpp` (CTest `peri_gpio`) compiles the real
+    `zynq/peri.cpp` against a fake `ioctl()` that keeps the word, so it needs no
+    device; putting `0x7f` back as the mask makes it fail on the reported
+    symptom. It runs in the native, ARM and ARM-Debug CTest sets.
+
+    Still open: confirm on a receiver that the ADC noise floor is unchanged after
+    an antenna switch with dither enabled. The test pins the register content,
+    not the analog effect.
 
 18. **`extensions/DRM/dream/MSC/aacsuperframe.cpp` `numFrames - 1`.** Two places
     subtract one from an unsigned frame count that is derived from

@@ -295,40 +295,35 @@ uint64_t fpga_read_pps() {
     return pps;
 }
 
-int fpga_set_antenna(int mask) {
-    uint32_t gpio;
-    int rc = ioctl(ad8370_fd, GET_GPIO_MASK, &gpio);
-    if (rc)
+// Every GPIO writer has to go through this: the FPGA hands back the whole word,
+// so a caller that wrote a word it built itself would drop the bits owned by the
+// other writers.
+static int fpga_set_gpio(uint32_t clear, uint32_t set) {
+    uint32_t gpio = 0;
+
+    // A failed read leaves the word unknown, so writing one back would send the
+    // antenna, dither, PGA and LED bits wherever the uninitialised value put them
+    if (ioctl(ad8370_fd, GET_GPIO_MASK, &gpio)) {
         lprintf("Get GPIO failed");
+        return -1;
+    }
 
-    gpio &= ~GPIO_ANNENNA_MASK;
-    gpio |= (mask & GPIO_ANNENNA_MASK);
-
-    rc = ioctl(ad8370_fd, SET_GPIO_MASK, gpio);
-    if (rc)
+    if (ioctl(ad8370_fd, SET_GPIO_MASK, peri_gpio_merge(gpio, clear, set))) {
         lprintf("Set GPIO failed");
-
+        return -1;
+    }
 
     return 0;
 }
 
+int fpga_set_antenna(int mask) {
+    // only the antenna bits: the dither, PGA and LED bits live in the same
+    // register and the callers never name them
+    return fpga_set_gpio(GPIO_ANTENNA_MASK, (uint32_t) mask & GPIO_ANTENNA_MASK);
+}
+
 static int fpga_set_bit(bool enabled, int bit) {
-    uint32_t gpio;
-    int rc = ioctl(ad8370_fd, GET_GPIO_MASK, &gpio);
-    if (rc)
-        lprintf("Get GPIO failed");
-
-    if (enabled)
-        gpio |= bit;
-    else
-        gpio &= ~bit;
-
-    rc = ioctl(ad8370_fd, SET_GPIO_MASK, gpio);
-    if (rc)
-        lprintf("Set GPIO failed");
-
-
-    return 0;
+    return fpga_set_gpio((uint32_t) bit, enabled? (uint32_t) bit : 0);
 }
 
 int fpga_set_pga(bool enabled) {

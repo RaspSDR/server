@@ -9,11 +9,22 @@
 #define GPIO_ANTENNA3     (1 << 3)
 #define GPIO_ANTENNA4     (1 << 4)
 #define GPIO_ANTENNA5     (1 << 5)
-#define GPIO_ANNENNA_MASK (0x7f)
+// The antenna select is bits 0..5 only. Bit 6 is the ADC dither enable, which
+// fpga_set_antenna() shares a register with, so the mask is spelled out from the
+// antenna bits instead of a constant that a new function bit could join.
+#define GPIO_ANTENNA_MASK (GPIO_ANTENNA0 | GPIO_ANTENNA1 | GPIO_ANTENNA2 | GPIO_ANTENNA3 | GPIO_ANTENNA4 | GPIO_ANTENNA5)
 
 #define GPIO_DITHER (1 << 6)
 #define GPIO_PGA    (1 << 7)
 #define GPIO_LED    (1 << 8)
+
+// Merge one GPIO change into the register the FPGA exposes: `clear` names the
+// bits the caller owns and `set` the value they get, so nothing else in the
+// word (the other antenna bits, dither, PGA, LED) is disturbed. The callers
+// share one GET_GPIO_MASK/SET_GPIO_MASK pair, so each of them has to do this.
+static inline uint32_t peri_gpio_merge(uint32_t cur, uint32_t clear, uint32_t set) {
+    return (cur & ~clear) | (set & clear);
+}
 
 void peri_init();
 void peri_free();

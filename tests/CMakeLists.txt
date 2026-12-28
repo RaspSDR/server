@@ -33,6 +33,22 @@ add_executable(test_airband_si5351
 target_include_directories(test_airband_si5351 PRIVATE "${UPSTREAM_DIR}")
 add_test(NAME airband_si5351 COMMAND test_airband_si5351)
 
+# zynq/peri.cpp reaches the FPGA GPIO word with ioctl(); the test supplies a fake
+# one that keeps the word, so the read/modify/write each peripheral performs can
+# be checked without a receiver. si5351 and the CMSIS pid helper are the other
+# things peri.cpp links against; everything else it needs is stubbed in the test.
+add_executable(test_peri_gpio
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_peri_gpio.cpp
+    "${UPSTREAM_DIR}/zynq/peri.cpp"
+    "${UPSTREAM_DIR}/si5351/si5351.cpp"
+    "${UPSTREAM_DIR}/si5351/i2c.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_pid_init_f32.cpp"
+)
+target_include_directories(test_peri_gpio PRIVATE ${KIWI_INCLUDE_DIRS})
+# rx/CMSIS/arm_math.h takes its generic path only for KIWISDR builds
+target_compile_definitions(test_peri_gpio PRIVATE KIWI KIWISDR)
+add_test(NAME peri_gpio COMMAND test_peri_gpio)
+
 add_executable(test_fst4w_reporter ${CMAKE_CURRENT_SOURCE_DIR}/test_fst4w_reporter.cpp
     "${UPSTREAM_DIR}/extensions/FT8/FST4WReporter.cpp")
 target_include_directories(test_fst4w_reporter PRIVATE

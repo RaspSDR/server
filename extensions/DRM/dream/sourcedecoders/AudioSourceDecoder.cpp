@@ -128,7 +128,7 @@ CAudioSourceDecoder::ProcessDataInternal(CParameter & Parameters)
 
     int num_frames = pAudioSuperFrame->getNumFrames();
     //u4_t start = timer_us();
-    for (size_t j = 0; j < num_frames; j++)
+    for (int j = 0; j < num_frames; j++)
     {
         bool bCodecUpdated = false;
         bool bCurBlockFaulty = false; // just for Opus or any other codec with FEC

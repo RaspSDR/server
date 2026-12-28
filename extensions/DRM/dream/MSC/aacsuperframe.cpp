@@ -67,7 +67,7 @@ void AACSuperFrame::dump()
 //    printf("DRM AAC numFrames=%d apl=%d=%d+%d-%d-%d audioFrame: ",
 //        numFrames, audioPayloadLength, lengthPartA, lengthPartB, headerBytes, crcBytes);
 
-    for (int f=0; f < numFrames; f++) {
+    for (unsigned f=0; f < numFrames; f++) {
         frameLength = (f < numBorders)? (unsigned long) audioFrame[f].size() : lastFrameLength;
         printf("%d:%d ", f, frameLength);
         sumOfFrameLengths += frameLength;
@@ -93,7 +93,7 @@ bool AACSuperFrame::header(CVectorEx<_BINARY>& header)
 
     try {
 
-        for (int n = 0; n < numBorders; n++) {
+        for (unsigned n = 0; n < numBorders; n++) {
             unsigned frameBorder = header.Separate(12);
             if (frameBorder < previous_border) frameBorder += 4096; // Table 11 Note 2
             size_t frameLength = frameBorder - previous_border; // frame border in bytes

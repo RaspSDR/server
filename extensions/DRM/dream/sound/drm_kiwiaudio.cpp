@@ -157,7 +157,7 @@ CSoundOutKiwi::Write(CVector<short>& psData)
 
     size_t mono_samps = psData.Size();
     size_t stereo_samps = mono_samps/2;
-    if (stereo_samps != drm_buf->out_samps) {
+    if (stereo_samps != (size_t) drm_buf->out_samps) {
         printf("CSoundOutKiwi::Write mono=%d stereo=%d out_samps=%d N_DRM_OSAMPS=%d\n", mono_samps, stereo_samps, drm_buf->out_samps, N_DRM_OSAMPS);
         panic("drm_kiwiaudio");
     }

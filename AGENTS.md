@@ -443,6 +443,10 @@ the existing `known_hosts` entry merely to continue a test.
   under control; the Cortex-A9 has limited CPU and memory headroom.
 - Use fixed-width/project integer types where wire formats, FPGA registers,
   shared memory, or persisted data require an exact layout.
+- `kstr_t` is `typedef char kstr_t` (`support/str.h`), so a `kstr_t*` is an
+  opaque handle rather than a C string. Pass `kstr_sp(x)` to anything that reads
+  the text; passing the handle compiles without a warning and reads the object
+  header instead of the characters.
 - Check return values for system calls and hardware I/O using the repository's
   established error-reporting patterns. Do not silently continue after device,
   configuration, or asset-generation failures.

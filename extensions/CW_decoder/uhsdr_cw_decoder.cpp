@@ -109,7 +109,8 @@ typedef struct {
     u4_t wpm_fixed;
     u4_t wpm_update;
     int wsc;
-    int err_cnt, err_timeout;
+    int err_cnt;
+    u4_t err_timeout;                 // a timer_sec() deadline, 0 means not armed
     
 	float32_t sampling_freq;
 	float32_t target_freq;

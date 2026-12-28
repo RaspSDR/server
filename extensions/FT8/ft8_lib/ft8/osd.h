@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "constants.h"
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -12,7 +14,7 @@ extern "C"
 // plain is a return value, 174 ints, to be 0 or 1.
 // iters is how hard to try.
 // ok == 87 means success.
-int osd_decode(const float codeword[], int max_depth, uint8_t plain[], int* ok);
+int osd_decode(const float codeword[FTX_LDPC_N], int max_depth, uint8_t plain[FTX_LDPC_K], int* ok);
 
 #ifdef __cplusplus
 }

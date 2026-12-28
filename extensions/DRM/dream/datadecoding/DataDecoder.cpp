@@ -33,8 +33,9 @@
 #include "Experiment.h"
 #include <iostream>
 
-CDataDecoder::CDataDecoder ():iServPacketID (0), DoNotProcessData (true),
-	Journaline(*new CJournaline()),
+CDataDecoder::CDataDecoder ():Journaline(*new CJournaline()),
+	iServPacketID (0),
+	DoNotProcessData (true),
 	Experiment(*new CExperiment()),
 	iOldJournalineServiceID (0)
 {

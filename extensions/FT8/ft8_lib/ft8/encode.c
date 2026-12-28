@@ -220,7 +220,6 @@ static void fst4_assemble_frame(const uint8_t* codeword, uint8_t* tones)
     // Place data symbols (120 symbols from 240 codeword bits, 2 bits each)
     uint8_t mask = 0x80u;
     int i_byte = 0;
-    int i_data = 0;
 
     for (int i_tone = 0; i_tone < FST4_NN; ++i_tone)
     {
@@ -254,7 +253,6 @@ static void fst4_assemble_frame(const uint8_t* codeword, uint8_t* tones)
             i_byte++;
         }
         tones[i_tone] = kFT4_Gray_map[bits2];
-        i_data++;
     }
 }
 

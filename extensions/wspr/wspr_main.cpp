@@ -101,7 +101,6 @@ const char *status_str[] = { "none", "idle", "sync", "running", "decoding" };
 
 static void wspr_status(wspr_t *w, int status, int resume)
 {
-    int rx_chan = w->rx_chan;
 	wspr_printf("wspr_status: set status %d-%s\n", status, status_str[status]);
 
     // Send server time to client since that's what sync is based on.
@@ -127,13 +126,14 @@ void WSPR_FFT(void *param)
     wspr_buf_t *wb = w->buf;
     assert(rx_chan == w->rx_chan);
 	int i,j,k;
-	int pgrp=0, plast=0;
+	// read only by the disabled missed-launch trace below
+	int pgrp __attribute__((unused)) = 0, plast __attribute__((unused)) = 0;
 	
 	while (1) {
 		
 		//wspr_printf("WSPR_FFTtask sleep..\n");
 		WSPR_CHECK_ALT(
-		    { int cck = (int) FROM_VOID_PARAM(TaskSleep()); assert(rx_chan == cck) },
+		    { int cck = (int) FROM_VOID_PARAM(TaskSleep()); assert(rx_chan == cck); (void)cck; },
 		    TaskSleep();
 		)
 		w->fft_runs++;
@@ -449,7 +449,6 @@ void WSPR_Deco(void *param)
 {
     int rx_chan = (int) FROM_VOID_PARAM(param);
     wspr_t *w = &WSPR_SHMEM->wspr[rx_chan];
-    wspr_buf_t *wb = w->buf;
     assert(rx_chan == w->rx_chan);
     u4_t start=0;
 
@@ -464,7 +463,7 @@ void WSPR_Deco(void *param)
 		    w->uniques, w->abort_decode? "LIMIT":"TOTAL", (float)(timer_ms()-start)/1000.0,
 		    w->stack_decoder? "Jelinek":"Fano");
 		WSPR_CHECK_ALT(
-		    { int cck = (int) FROM_VOID_PARAM(TaskSleep()); assert(rx_chan == cck) },
+		    { int cck = (int) FROM_VOID_PARAM(TaskSleep()); assert(rx_chan == cck); (void)cck; },
 		    TaskSleep();
 		)
 	
@@ -926,8 +925,6 @@ bool wspr_msgs(char *msg, int rx_chan)
 // catch changes to reporter call/grid from admin page WSPR config (also called during initialization)
 bool wspr_update_vars_from_config(bool called_at_init_or_restart)
 {
-    int i, n;
-    rx_util_t *r = &rx_util;
     bool update_cfg = false;
     char *s;
     
@@ -1101,7 +1098,6 @@ void wspr_autorun_start(bool initial)
 
 void wspr_autorun_restart()
 {
-    int rx_chan;
     rx_util_t *r = &rx_util;
     wspr_t *wspr_p[MAX_ARUN_INST];
 

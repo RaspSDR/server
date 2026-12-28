@@ -63,7 +63,7 @@ template <typename T>
 VoidWriter<T>::VoidWriter(): VoidWriter(1024) {}
 
 template <typename T>
-VoidWriter<T>::~VoidWriter<T>() {
+VoidWriter<T>::~VoidWriter() {
     free(data);
 }
 

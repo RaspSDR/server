@@ -305,7 +305,6 @@ fflush(pFile);
 void CSyncUsingPil::InitInternal(CParameter& Parameters)
 {
 	int			i;
-	_COMPLEX	cPhaseCorTermDivi;
 
 	Parameters.Lock(); 
 

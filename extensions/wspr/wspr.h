@@ -41,12 +41,18 @@
 #define WSPR_DEBUG_MSG	false
 
 //#define WSPR_APRINTF
+// a trace that is turned off keeps its arguments in the parse so that the format
+// string and everything it prints stay type checked and are not reported as unused
+#define wspr_offprintf(fmt, ...) \
+    do { if (0) printf(fmt, ## __VA_ARGS__); } while (0)
+
 #ifdef WSPR_APRINTF
     #define wspr_aprintf(fmt, ...) \
         rcprintf(rx_chan, fmt, ## __VA_ARGS__)
 #else
-    #define wspr_aprintf(fmt, ...)
+    #define wspr_aprintf(fmt, ...) wspr_offprintf(fmt, ## __VA_ARGS__)
 #endif
+
 
 #define WSPR_PRINTF
 #ifdef WSPR_PRINTF
@@ -54,7 +60,7 @@
         #define wspr_printf(fmt, ...) \
             rcprintf(rx_chan, fmt, ## __VA_ARGS__)
 	#else
-	    #define wspr_printf(fmt, ...)
+	    #define wspr_printf(fmt, ...) wspr_offprintf(fmt, ## __VA_ARGS__)
     #endif
 
     #if 1
@@ -63,7 +69,7 @@
             /*printf("%3ds ", timer_sec() - passes_start);*/ \
             if (w->debug) rcprintf(rx_chan, fmt, ## __VA_ARGS__)
 	#else
-	    #define wspr_dprintf(fmt, ...)
+	    #define wspr_dprintf(fmt, ...) wspr_offprintf(fmt, ## __VA_ARGS__)
 	#endif
 
     #if 0
@@ -71,7 +77,7 @@
 	    #define wspr_d1printf(fmt, ...) \
 	    	rcprintf(rx_chan, fmt, ## __VA_ARGS__)
 	#else
-	    #define wspr_d1printf(fmt, ...)
+	    #define wspr_d1printf(fmt, ...) wspr_offprintf(fmt, ## __VA_ARGS__)
 	#endif
 
     #if 0
@@ -79,7 +85,7 @@
 	    #define wspr_d2printf(fmt, ...) \
 	    	printf(fmt, ## __VA_ARGS__)
 	#else
-	    #define wspr_d2printf(fmt, ...)
+	    #define wspr_d2printf(fmt, ...) wspr_offprintf(fmt, ## __VA_ARGS__)
 	#endif
 
     #if 0
@@ -87,7 +93,7 @@
 	    #define wspr_ulprintf(fmt, ...) \
 	    	rcprintf(w->rx_chan, fmt, ## __VA_ARGS__)
 	#else
-	    #define wspr_ulprintf(fmt, ...)
+	    #define wspr_ulprintf(fmt, ...) wspr_offprintf(fmt, ## __VA_ARGS__)
 	#endif
 
     #if 0
@@ -95,16 +101,16 @@
         #define wspr_gprintf(fmt, ...) \
             printf(fmt, ## __VA_ARGS__)
 	#else
-	    #define wspr_gprintf(fmt, ...)
+	    #define wspr_gprintf(fmt, ...) wspr_offprintf(fmt, ## __VA_ARGS__)
 	#endif
 
 #else
-	#define wspr_printf(fmt, ...)
-	#define wspr_d1printf(fmt, ...)
-    #define wspr_d2printf(fmt, ...)
-	#define wspr_dprintf(fmt, ...)
-	#define wspr_ulprintf(fmt, ...)
-	#define wspr_gprintf(fmt, ...)
+	#define wspr_printf(fmt, ...) wspr_offprintf(fmt, ## __VA_ARGS__)
+	#define wspr_d1printf(fmt, ...) wspr_offprintf(fmt, ## __VA_ARGS__)
+    #define wspr_d2printf(fmt, ...) wspr_offprintf(fmt, ## __VA_ARGS__)
+	#define wspr_dprintf(fmt, ...) wspr_offprintf(fmt, ## __VA_ARGS__)
+	#define wspr_ulprintf(fmt, ...) wspr_offprintf(fmt, ## __VA_ARGS__)
+	#define wspr_gprintf(fmt, ...) wspr_offprintf(fmt, ## __VA_ARGS__)
 #endif
 
 #define WSPR_CHECKING

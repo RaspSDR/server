@@ -121,7 +121,6 @@ void cw_close(int rx_chan)
 bool cw_decoder_msgs(char *msg, int rx_chan)
 {
 	cw_decoder_state_t *e = &cw_decoder[rx_chan];
-	int n;
 	
 	//printf("### cw_decoder_msgs RX%d <%s>\n", rx_chan, msg);
 	

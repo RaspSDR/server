@@ -42,8 +42,6 @@
 #include <iostream>
 
 #ifdef DRM_SHMEM_DISABLE
-    static u4_t drm_last_start;
-
     void drm_next_task(const char *id)
     {
         #if 0
@@ -70,6 +68,27 @@
         #endif
     }
 #endif
+
+// NB: was in DRM_main.h, where every TU including it got its own copy
+static const char *drm_argv[] = {
+    "drm",
+    
+    // this is the lowest internal processing srate and supports
+    // both Kiwi 12k and 20.25k passband modes
+    "--sigsrate", STRINGIFY_DEFINE(DRM_LOWEST_SIGSRATE),
+
+    // audio output srate, now set in DRM_loop() to Kiwi 12k or 20.25k (snd_rate)
+    //"--audsrate", "12000",
+
+    "-c", "8",
+    "-f", "drm.dat",
+    //"-f", "/root/kiwi.config/samples/Kuwait.15110.1.12k.iq.wav",
+    //"-f", "/root/kiwi.config/samples/Kuwait.12k.iq.be12",
+    //"-f", "/root/kiwi.config/samples/RFI.3965.12k.iq.be12",
+    "-O", "kiwi",
+    "--reverb", "1"
+    //, "-w", "/root/dout.wav"
+};
 
 void DRM_loop(int rx_chan)
 {

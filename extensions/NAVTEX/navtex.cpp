@@ -71,7 +71,6 @@ static void navtex_file_data(int rx_chan, int chan, int nsamps, TYPEMONO16 *samp
 bool navtex_msgs(char *msg, int rx_chan)
 {
 	navtex_chan_t *e = &navtex_chan[rx_chan];
-	int n;
 	
 	//printf("### navtex_msgs RX%d <%s>\n", rx_chan, msg);
 	

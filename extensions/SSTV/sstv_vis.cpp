@@ -19,7 +19,6 @@
 
 u1_t sstv_get_vis(sstv_chan_t *e)
 {
-    int       selmode;
     int       VIS = 0, VIS2 = 0, Parity = 0, Parity2 = 0;
     u4_t      HedrPtr = 0;
     const int FFTLen = 2048;
@@ -216,7 +215,8 @@ u1_t sstv_get_vis(sstv_chan_t *e)
                                 mode = VISXmap[VIS2];
                                 m = &ModeSpec[mode];
                             }
-                            bool skip = (e->mmsstv_only && (mode < MR73 || mode > MP175));
+                            // the MMSSTV modes are the MP block; MR*/ML* etc. are skipped
+                            bool skip = (e->mmsstv_only && (mode < MP73 || mode > MP175));
                             printf("SSTV: \"%s\"%s %dx%d\n", m->Name, skip? " (skipped)":"", m->ImgWidth, m->NumLines);
                             if (skip) {
                                 ext_send_msg_encoded(e->rx_chan, false, "EXT", "status", "skipping %s", m->Name);

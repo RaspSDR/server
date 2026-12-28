@@ -75,7 +75,7 @@ static void sync_and_demodulate(wspr_t *w,
 		dphi1, cdphi1, sdphi1,
 		dphi2, cdphi2, sdphi2,
 		dphi3, cdphi3, sdphi3;
-    float f0=0.0, fp, ss, fbest=0.0, fsum=0.0, f2sum=0.0, fsymb[NSYM_162];
+    float f0=0.0, fp, ss, fbest=0.0, fplast=0.0, fsum=0.0, f2sum=0.0, fsymb[NSYM_162];
     int best_shift = 0, ifreq;
     
     syncmax=-1e30;
@@ -91,7 +91,6 @@ static void sync_and_demodulate(wspr_t *w,
             totp=0.0;
             for (i=0; i<NSYM_162; i++) {
                 fp = f0 + (drift1/2.0)*((float)i-FHSYM_81)/FHSYM_81;
-                float fplast;   // init first time through by i == 0
                 if( i==0 || (fp != fplast) ) {  // only calculate sin/cos if necessary
                     dphi0=TWOPIDT*(fp-DF15);
                     cdphi0=cos(dphi0);
@@ -242,6 +241,7 @@ void renormalize(wspr_t *w, float psavg[], float smspec[], float tmpsort[])
 	}
 }
 
+#ifdef SUBTRACT_SIGNAL
 /***************************************************************************
  symbol-by-symbol signal subtraction
  ****************************************************************************/
@@ -303,7 +303,8 @@ static void subtract_signal2(float *id, float *qd, long np,
                       float f0, int shift0, float drift0, unsigned char* channel_symbols)
 {
     float phi=0, dphi, cs;
-    int i, j, k, ii, nsym=NSYM_162, nspersym=SPS,  nfilt=SPS; //nfilt must be even number.
+    int i, j, k, ii, nsym=NSYM_162, nspersym=SPS;
+    const int nfilt=SPS; //nfilt must be even number.
     int nsig=nsym*nspersym;
     int nc2=TPOINTS;
     
@@ -416,6 +417,7 @@ static void subtract_signal2(float *id, float *qd, long np,
 
     return;
 }
+#endif
 
 #include "./metric_tables.h"
 static int mettab[2][256];
@@ -459,7 +461,8 @@ void wspr_decode(int rx_chan)
     double freq_print;
     float f1, fstep, sync1, drift1, snr;
 
-    int ndecodes_pass;
+    // only read by the SUBTRACT_SIGNAL passes
+    int ndecodes_pass __attribute__((unused));
     
     //jksd FIXME need way to select:
     //	more_candidates

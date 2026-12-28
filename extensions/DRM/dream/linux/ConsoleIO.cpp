@@ -121,24 +121,32 @@ CConsoleIO::Update(drm_t *drm)
         if (n_fac && n_sdc && n_msc) {
             int i, o;
             int len = 4 + (n_fac + n_sdc + n_msc) * 2;
-            u1_t u1[len];
-            u1[0] = n_fac; u1[1] = n_sdc; u1[2] = n_msc & 0xff; u1[3] = n_msc >> 8;
-            o = 4;
+            // NB: heap buffer instead of a len-sized VLA, which is a Clang extension in
+            // C++ and would put up to ~4.7KB on the drm_task coroutine stack.
+            u1_t* u1 = (u1_t*) kiwi_imalloc("drm:iq", len);
+            if (u1 == NULL) {
+                printf("DRM CONSOLE_IO: cannot allocate %d byte IQ buffer\n", len);
+            }
+            else {
+                u1[0] = n_fac; u1[1] = n_sdc; u1[2] = n_msc & 0xff; u1[3] = n_msc >> 8;
+                o = 4;
             
-            for (i = 0; i < n_fac; i++) {
-                u1[o++] = (facIQ[i].real() + 1.5) * 255.0 / 3.0;
-                u1[o++] = (facIQ[i].imag() + 1.5) * 255.0 / 3.0;
+                for (i = 0; i < n_fac; i++) {
+                    u1[o++] = (facIQ[i].real() + 1.5) * 255.0 / 3.0;
+                    u1[o++] = (facIQ[i].imag() + 1.5) * 255.0 / 3.0;
+                }
+                for (i = 0; i < n_sdc; i++) {
+                    u1[o++] = (sdcIQ[i].real() + 1.5) * 255.0 / 3.0;
+                    u1[o++] = (sdcIQ[i].imag() + 1.5) * 255.0 / 3.0;
+                }
+                for (i = 0; i < n_msc; i++) {
+                    u1[o++] = (mscIQ[i].real() + 1.5) * 255.0 / 3.0;
+                    u1[o++] = (mscIQ[i].imag() + 1.5) * 255.0 / 3.0;
+                }
+                //printf("%d|%d|%d(%d,%d) ", n_fac, n_sdc, n_msc, u1[3], u1[2]); fflush(stdout);
+                DRM_data((u1_t) DRM_DAT_IQ, u1, len);
+                kiwi_ifree(u1, "drm:iq");
             }
-            for (i = 0; i < n_sdc; i++) {
-                u1[o++] = (sdcIQ[i].real() + 1.5) * 255.0 / 3.0;
-                u1[o++] = (sdcIQ[i].imag() + 1.5) * 255.0 / 3.0;
-            }
-            for (i = 0; i < n_msc; i++) {
-                u1[o++] = (mscIQ[i].real() + 1.5) * 255.0 / 3.0;
-                u1[o++] = (mscIQ[i].imag() + 1.5) * 255.0 / 3.0;
-            }
-            //printf("%d|%d|%d(%d,%d) ", n_fac, n_sdc, n_msc, u1[3], u1[2]); fflush(stdout);
-            DRM_data((u1_t) DRM_DAT_IQ, u1, len);
         }
     }
 
@@ -187,7 +195,9 @@ CConsoleIO::Update(drm_t *drm)
     sb = kstr_cat(sb, ",\"svc\":[");
     int iCurAudService = Parameters.GetCurSelAudioService();
     int iCurDataService = Parameters.GetCurSelDataService();
-    uint32_t CurDataServiceID = 0;
+    // NB: not emitted in the JSON yet (see TODO-warnings.md), kept so the current
+    // data service is easy to report from the admin UI.
+    uint32_t CurDataServiceID __attribute__((unused)) = 0;
     
     if (iCurAudService != drm->audio_service) {
         Parameters.SetCurSelAudioService(drm->audio_service);
@@ -216,7 +226,9 @@ CConsoleIO::Update(drm_t *drm)
             bool br_audio = audio;
             if (audio && service.DataParam.iStreamID != STREAM_ID_NOT_USED)
             {
-                _REAL rBitRate = Parameters.GetBitRateKbps(i, true);
+                // NB: assign the enclosing rBitRate (a redeclaration here would shadow
+                // it and the value reported in "br" would be the one computed above).
+                rBitRate = Parameters.GetBitRateKbps(i, true);
                 br_audio = false;
             }
             if (i == iCurAudService && service.AudioParam.bTextflag) {

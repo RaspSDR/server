@@ -162,10 +162,14 @@ void print_max_min_stream_f(void **state, int flags, const char *name, int index
 static char *cdeco(int idx, char c)
 {
     static char s[16][16];
-    kiwi_snprintf_buf(s[idx], "%s(%02x)", ASCII[c], (c & 0xff));
+    // c comes off the wire and may have the high bit set; char is signed on ARM,
+    // which would index ASCII[] below its start
+    kiwi_snprintf_buf(s[idx], "%s(%02x)", ASCII[(u1_t)c], (c & 0xff));
     return s[idx];
 }
 
+#if 0
+// used only by the disabled frequency trace in do_modem()
 static int slot(double freq)
 {
     if (fabs(freq - 23982.60) < 0.001) return 0;
@@ -173,6 +177,7 @@ static int slot(double freq)
     if (fabs(freq - 24013.00) < 0.001) return 2;
     return 999;
 }
+#endif
 
 namespace ale {
 
@@ -319,7 +324,7 @@ namespace ale {
 	}
 
     #define N_MSG 256
-    static int zs, zz;
+    static int zs;
     
 	int decode_ff_impl::decode_word(u4_t w, int nt, int berw, int caller)
 	{
@@ -442,6 +447,8 @@ namespace ale {
                 //                                      111111111122222222223333333333
                 //                            0123456789012345678901234567890123456789
                 const char *packed_2_ascii = "*0123456789?@ABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+#if 0
+                // used only by the disabled regeneration check below
                 const char ascii_2_packed[128] = {  // 7654
                      0,  0,  0,  0,  0,  0,  0,  0, // 0101
                      1,  2,  3,  4,  5,  6,  7,  8, // 0110
@@ -451,6 +458,7 @@ namespace ale {
                     28, 29, 30, 31, 32, 33, 34, 35, // 1010
                     36, 37, 38,  0,  0,  0,  0, 39, // 1011
                 };
+#endif
 
                 //  0  (    41  )    42  *    43  +    44  ,    45  -    46  .    47  /
                 //  8  0    49  1    50  2    51  3    52  4    53  5    54  6    55  7
@@ -471,10 +479,13 @@ namespace ale {
                 p /= 40;
                 int ai = p % 40;
                 char a = packed_2_ascii[ai];
+#if 0
+                // regeneration check used only by the disabled print below
                 u1_t pa = ascii_2_packed[a - 40];
                 u1_t pb = ascii_2_packed[b - 40];
                 u1_t pc = ascii_2_packed[c - 40];
                 u4_t regen = pa*1600 + pb*40 + pc;
+#endif
 
                 if (word_debug) kiwi_snprintf_ptr(s, N_MSG, "$AQC %s 0x%04x p=%d [adf=%d adf_ok=%d] [%d(0x%x) dx=%d] %s %s %s",
                     aqc_preamble_types[preamble],
@@ -909,7 +920,7 @@ namespace ale {
 
 	void decode_ff_impl::do_modem1(bool eof)
 	{
-	    int i,n;
+	    int n;
 	    
 	    ALE_REAL new_sample;
 	    ALE_REAL old_sample;
@@ -1047,7 +1058,6 @@ namespace ale {
                     bool isBestBER = (ber[nt] < bestber);
                     bool isBestPosition = ((bestpos == 0) || (bestpos == nt));
                     bool best = (isBestBER && isBestPosition);
-                    bool word = (ito || ifrom || itis || itwas || irep || idata || icmd);
 
                     if (gdebug & 2
                         && sym_rv
@@ -1279,8 +1289,6 @@ namespace ale {
 
 	void decode_ff_impl::modem_init(int rx_chan, bool use_new_resampler, float f_srate, int n_samps, bool use_UTC)
 	{
-	    int i;
-	    
 	    this->rx_chan = rx_chan;
 	    this->use_UTC = use_UTC;
 	    calc_mag = true;

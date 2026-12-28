@@ -120,6 +120,8 @@ static int ale_2g_input(int rx_chan, s2_t **inp = NULL, int *freqHz = NULL)
     #endif
 }
 
+#if 0
+// used only by the disabled tuned-frequency trace in ale_2g_task()
 static int ale_2g_slot(double freq)
 {
     if (fabs(freq - 23982.60) < 0.001) return 0;
@@ -127,6 +129,7 @@ static int ale_2g_slot(double freq)
     if (fabs(freq - 24013.00) < 0.001) return 2;
     return 999;
 }
+#endif
 
 static void ale_2g_task(void *param)
 {
@@ -226,13 +229,13 @@ void ale_2g_close(int rx_chan)
 
 bool ale_2g_receive_cmds(u2_t key, char *cmd, int rx_chan)
 {
-    int i, n;
+    int n;
     
     if (key == CMD_TUNE) {
         char *mode_m;
         double locut, hicut, freq;
         int mparam;
-        n = sscanf(cmd, "SET mod=%16ms low_cut=%lf high_cut=%lf freq=%lf param=%d", &mode_m, &locut, &hicut, &freq, &mparam);
+        n = kstr_sscanf(cmd, "SET mod=%16ms low_cut=%lf high_cut=%lf freq=%lf param=%d", &mode_m, &locut, &hicut, &freq, &mparam);
         if (n == 4 || n == 5) {
 	        ale_2g_chan_t *e = &ale_2g_chan[rx_chan];
 	        e->tuned_f = freq;
@@ -248,7 +251,6 @@ bool ale_2g_receive_cmds(u2_t key, char *cmd, int rx_chan)
 bool ale_2g_msgs(char *msg, int rx_chan)
 {
 	ale_2g_chan_t *e = &ale_2g_chan[rx_chan];
-	int n;
 	
 	//printf("### ale_2g_msgs RX%d <%s>\n", rx_chan, msg);
 	
@@ -374,7 +376,6 @@ void ALE_2G_main()
 	ext_register(&ale_2g_ext);
 
 #ifdef ALE_2G_TEST_FILE
-    int n;
     char *file;
     int fd;
     const char *fn;

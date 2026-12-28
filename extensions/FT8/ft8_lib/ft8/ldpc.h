@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "constants.h"
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -14,7 +16,7 @@ extern "C"
 // ok == 87 means success.
 void ldpc_decode(const float codeword[], int max_iters, uint8_t plain[], int* ok);
 
-void ldpc_encode(const uint8_t plain[], uint8_t codeword[]);
+void ldpc_encode(const uint8_t plain[FTX_LDPC_K], uint8_t codeword[FTX_LDPC_N]);
 
 void bp_decode(const float codeword[], int max_iters, uint8_t plain[], int* ok);
 

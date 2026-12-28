@@ -195,7 +195,6 @@ CAudioFileIn::SetFileName(const string& strFileName, FileTyper::type type)
 bool
 CAudioFileIn::Init(int iNewSampleRate, int iNewBufferSize, bool bNewBlocking)
 {
-    drm_t *drm = &DRM_SHMEM->drm[(int) FROM_VOID_PARAM(TaskGetUserParam())];
 
 	//qDebug("CAudioFileIn::Init() iNewSampleRate=%i iNewBufferSize=%i bNewBlocking=%i", iNewSampleRate, iNewBufferSize, bNewBlocking);
     //printf("CAudioFileIn::Init() %s iNewSampleRate=%d iNewBufferSize=%d bNewBlocking=%d pFileReceiver=%p\n", strInFileName.c_str(), iNewSampleRate, iNewBufferSize, bNewBlocking, pFileReceiver);
@@ -331,7 +330,6 @@ CAudioFileIn::Read(CVector<short>& psData)
 
         //real_printf("n%d "); fflush(stdout);
         while (iRemainingFrame > 0) {
-            int i;
             TYPECPX *iqp;
             s4_t s4;
             

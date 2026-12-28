@@ -70,7 +70,7 @@ bool sstv_video_get(sstv_chan_t *e, const char *from, int Skip, bool Redraw)
     int         SyncTargetBin;
     int         SampleNum, Length, NumChans;
     int         x = 0, y = 0, tx=0, k=0;
-    SSTV_REAL   Freq = 0, InterpFreq = 0;
+    SSTV_REAL   Freq = 0;
     //SSTV_REAL   PrevFreq = 0;
     int         NextSNRtime = 0, NextSyncTime = 0;
     SSTV_REAL   Praw, Psync;

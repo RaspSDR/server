@@ -173,6 +173,7 @@ typedef struct {
 static pr_conf_t pr_conf;
 static lock_t pr_lock;
 
+#ifdef PR_TESTING
 static void pr_dump(const char *which, int ping_pong, u1_t *bbp, u1_t *bp, int so)
 {
     pr_conf_t *pr = &pr_conf;
@@ -217,6 +218,7 @@ static void pr_dump(const char *which, int ping_pong, u1_t *bbp, u1_t *bp, int s
     real_printf(NORM "\n\n");
     check((so % 4) == 0);
 }
+#endif
 
 static u1_t *pr_emit_string(u1_t *bp, const char *s)
 {
@@ -233,7 +235,6 @@ static u1_t * pr_info_desc(u1_t *bp)
     pr_printf("PSKReporter send info_desc\n");
     pr_conf_t *pr = &pr_conf;
     int so;
-    u2_t *lenp;
     
     // tx info desc
     so = sizeof(tx_info_desc);
@@ -261,7 +262,6 @@ static u1_t *pr_rx_info(u1_t *bp)
 {
     pr_conf_t *pr = &pr_conf;
     u1_t *bbp = bp;
-    int so;
     u2_t *lenp;
     
     *(u2_t *) bp = pr->have_ant? PR_RX_ANT_LINK : PR_RX_LINK;
@@ -325,7 +325,6 @@ int PSKReporter_spot(int rx_chan, const char *call, u4_t passband_freq, s1_t snr
         ext_send_msg_encoded(rx_chan, false, "EXT", "debug", "%s %.3f %s %s %+d %dkm %s", mode, (double) freq / 1e3, call, grid, snr, km, var_ctime_r(&time, buf));
     
         u1_t *bp = pr->bp;
-        int so;
         u2_t *lenp;
         bp = pr_check_need_hdr(bp);
         u1_t *bbp = bp;
@@ -465,7 +464,9 @@ static void PSKreport(void *param)      // task
         pr->sent_info_desc[ping_pong] = false;
         pr->spots[ping_pong] = 0;
         size_t n = mg_write(mg, bbp, total_len);
-        //pr_printf("PSK UDP mg_write n=%d|%d\n", n, total_len);
+        if (n != (size_t) total_len) {
+            printf("PSKReporter: mg_write of %d bytes returned %d\n", total_len, (int)n);
+        }
         
         for (int rxc = 0; rxc < MAX_RX_CHANS; rxc++) {
             pr->num_uploads[rxc] = pr->pending_uploads[rxc];

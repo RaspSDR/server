@@ -42,7 +42,7 @@ namespace Csdr {
     template <typename T>
     class Ringbuffer: public Writer<T> {
         public:
-            explicit Ringbuffer<T>(size_t size);
+            explicit Ringbuffer(size_t size);
             ~Ringbuffer() override;
             size_t writeable() override;
             T* getWritePointer() override;
@@ -68,7 +68,7 @@ namespace Csdr {
     template <typename T>
     class RingbufferReader: public Reader<T> {
         public:
-            explicit RingbufferReader<T>(Ringbuffer<T>* buffer);
+            explicit RingbufferReader(Ringbuffer<T>* buffer);
             ~RingbufferReader();
             size_t available() override;
             T* getReadPointer() override;

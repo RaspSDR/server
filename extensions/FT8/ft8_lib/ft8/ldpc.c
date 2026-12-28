@@ -169,11 +169,9 @@ void bp_decode(const float codeword[], int max_iters, uint8_t plain[], int* ok)
 
     int min_errors = FTX_LDPC_M;
 
-    // Precompute index lookup tables
+    // Precompute the index lookup table used by the update loops below
     // nm_midx[m][n_idx]: which of variable node's 3 check indices points back to check m
-    // mn_nidx[n][m_idx]: position of variable node n in check node m's neighbor list
     uint8_t nm_midx[FTX_LDPC_M][7];
-    uint8_t mn_nidx[FTX_LDPC_N][3];
     for (int m = 0; m < FTX_LDPC_M; ++m)
     {
         for (int n_idx = 0; n_idx < kFTX_LDPC_Num_rows[m]; ++n_idx)
@@ -184,21 +182,6 @@ void bp_decode(const float codeword[], int max_iters, uint8_t plain[], int* ok)
                 if ((kFTX_LDPC_Mn[n][mi] - 1) == m)
                 {
                     nm_midx[m][n_idx] = mi;
-                    break;
-                }
-            }
-        }
-    }
-    for (int n = 0; n < FTX_LDPC_N; ++n)
-    {
-        for (int m_idx = 0; m_idx < 3; ++m_idx)
-        {
-            int m = kFTX_LDPC_Mn[n][m_idx] - 1;
-            for (int ni = 0; ni < kFTX_LDPC_Num_rows[m]; ++ni)
-            {
-                if ((kFTX_LDPC_Nm[m][ni] - 1) == n)
-                {
-                    mn_nidx[n][m_idx] = ni;
                     break;
                 }
             }

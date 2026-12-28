@@ -348,7 +348,7 @@ void extint_setup_c2s(void *param)
 
 void extint_c2s(void *param)
 {
-	int n, i, j;
+	int n, i;
 	conn_t *conn_ext = (conn_t *) param;    // STREAM_EXT conn_t
 	rx_common_init(conn_ext);
 	
@@ -376,7 +376,7 @@ void extint_c2s(void *param)
 			char *client_m = NULL;
 			int first_time;
 
-			i = sscanf(cmd, "SET ext_switch_to_client=%32ms first_time=%d rx_chan=%d", &client_m, &first_time, &ignored_rx_chan);
+			i = kstr_sscanf(cmd, "SET ext_switch_to_client=%32ms first_time=%d rx_chan=%d", &client_m, &first_time, &ignored_rx_chan);
 			if (i == 3) {
 				for (i=0; i < n_exts; i++) {
 					ext = ext_list[i];

@@ -93,11 +93,9 @@ static void bp_decode_240(const float codeword[], int max_iters,
 
     int min_errors = m;
 
-    // Precompute index lookup tables
+    // Precompute the index lookup table used by the update loops below
     // nm_midx[j][n_idx]: which of variable node's 3 check indices points back to check j
-    // mn_nidx[i][m_idx]: position of variable node i in check node j's neighbor list
     uint8_t nm_midx[FST4W_LDPC_M][FST4_LDPC_MAX_NRW];
-    uint8_t mn_nidx[FST4_LDPC_N][3];
     for (int j = 0; j < m; ++j)
     {
         int nrw = num_rows[j];
@@ -109,22 +107,6 @@ static void bp_decode_240(const float codeword[], int max_iters,
                 if (mn[ni * 3 + mi] == (uint16_t)j)
                 {
                     nm_midx[j][n_idx] = mi;
-                    break;
-                }
-            }
-        }
-    }
-    for (int i = 0; i < n; ++i)
-    {
-        for (int m_idx = 0; m_idx < 3; ++m_idx)
-        {
-            int j = mn[i * 3 + m_idx];
-            int nrw = num_rows[j];
-            for (int ni = 0; ni < nrw; ++ni)
-            {
-                if (nm[j * max_nrw + ni] == (uint16_t)i)
-                {
-                    mn_nidx[i][m_idx] = ni;
                     break;
                 }
             }

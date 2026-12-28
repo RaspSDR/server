@@ -223,7 +223,7 @@ static bool acars_receive_cmds(u2_t key, char *cmd, int rx_chan)
     char *mode_m;
     double locut, hicut, freq;
     int mparam;
-    int n = sscanf(cmd, "SET mod=%16ms low_cut=%lf high_cut=%lf freq=%lf param=%d",
+    int n = kstr_sscanf(cmd, "SET mod=%16ms low_cut=%lf high_cut=%lf freq=%lf param=%d",
         &mode_m, &locut, &hicut, &freq, &mparam);
     if (n != 4 && n != 5)
         return false;

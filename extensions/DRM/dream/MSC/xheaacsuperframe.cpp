@@ -175,7 +175,7 @@ bool XHEAACSuperFrame::parse(CVectorEx<_BINARY>& asf)
 
     size_t bytesInFrames = 0;
     for (size_t i=0; i < frameSize.size(); i++) bytesInFrames += frameSize[i];
-    size_t next = payload.size() - bytesInFrames;
+    size_t next __attribute__((unused)) = payload.size() - bytesInFrames; // used only by the commented diagnostics below
     //cerr << "payload is " << payload.size() << " bytes of which " << bytesInFrames << " are for this superframe and " << next << " are for the next superframe" << endl;
 
     //printf("xHE payload=%zu bytesInFrames=%zu next=%zu\n", payload.size(), bytesInFrames, next);

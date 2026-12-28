@@ -57,8 +57,8 @@ const char CwDecoder<T>::cwTable[] =
 template <typename T>
 CwDecoder<T>::CwDecoder(unsigned int sampleRate, bool showCw)
 : sampleRate(sampleRate),
-  quTime(5),      // Quantization step (ms)
   nbTime(20),     // Noise blanking width (ms)
+  quTime(5),      // Quantization step (ms)
   dbgTime(0),     // Debug printout period (ms)
   showCw(showCw)  // TRUE: print DITs/DAHs
 {
@@ -148,7 +148,6 @@ void CwDecoder<T>::process() {
 template <typename T>
 void CwDecoder<T>::processInternal(bool newState) {
     unsigned long millis = msecs();
-    unsigned int i, j;
     double duration;
 
     // Filter out jitter based on nbTime
@@ -270,7 +269,9 @@ void CwDecoder<T>::printDebug()
     char buf[256];
 
     // Create complete string to print
-    sprintf(buf, "[%d-%d .%ld -%ld _%ldms WPM%d]\n", (int)magL, (int)magH, (int)avgDitT, (int)avgDahT, (int)avgBrkT, wpm);
+    // NB: the magnitudes and durations are doubles; casting them to integers here
+    // used to print the magnitudes as a constant 0.
+    sprintf(buf, "[%.1f-%.1f .%.0f -%.0f _%.0fms WPM%u]\n", magL, magH, avgDitT, avgDahT, avgBrkT, wpm);
 
     // Print
     printString(buf);

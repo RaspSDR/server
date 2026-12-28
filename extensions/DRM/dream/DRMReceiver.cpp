@@ -1553,34 +1553,34 @@ CDRMReceiver::LoadSettings()
         pUpstreamRSCI->SetDestination(str);
 
     /* downstream RSCI */
-	string rsiout = s.Get("command", "rsiout", string(""));
-	string rciin = s.Get("command", "rciin", string(""));
-	if(rsiout != "" || rciin != "")
-	{
-		istringstream cc(rciin);
-		vector<string> rci;
-		while(cc >> str)
-		{
-			rci.push_back(str);
-		}
-		istringstream ss(rsiout);
-		size_t n=0;
-		while(ss >> str)
-		{
-			char profile = str[0];
-			string dest = str.substr(2);
-			if(rci.size()>n)
-			{
-				downstreamRSCI.AddSubscriber(dest, profile, rci[n]);
-				n++;
-			}
-			else
-			{
-				downstreamRSCI.AddSubscriber(dest, profile);
-			}
-		}
-		for(;n<rci.size(); n++)
-			downstreamRSCI.AddSubscriber("", ' ', rci[n]);
+    string rsiout = s.Get("command", "rsiout", string(""));
+    string rciin = s.Get("command", "rciin", string(""));
+    if(rsiout != "" || rciin != "")
+    {
+        istringstream cc(rciin);
+        vector<string> rci;
+        while(cc >> str)
+        {
+            rci.push_back(str);
+        }
+        istringstream ss(rsiout);
+        size_t n=0;
+        while(ss >> str)
+        {
+            char profile = str[0];
+            string dest = str.substr(2);
+            if(rci.size()>n)
+            {
+                downstreamRSCI.AddSubscriber(dest, profile, rci[n]);
+                n++;
+            }
+            else
+            {
+                downstreamRSCI.AddSubscriber(dest, profile);
+            }
+        }
+        for(;n<rci.size(); n++)
+            downstreamRSCI.AddSubscriber("", ' ', rci[n]);
     }
     /* RSCI File Recording */
     str = s.Get("command", "rsirecordprofile");

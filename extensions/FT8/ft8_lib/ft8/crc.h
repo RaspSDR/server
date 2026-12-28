@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "constants.h"
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -60,13 +62,13 @@ void fst4w_add_crc(const uint8_t payload[], uint8_t a74[]);
 bool fst4w_check_crc(const uint8_t a74[]);
 
 // Calculate 14-bit CRC for a sequence of given number of bits
-void ftx_crc(const uint8_t msg1[], int msglen, uint8_t out[]);
+void ftx_crc(const uint8_t msg1[], int msglen, uint8_t out[FTX_CRC_WIDTH]);
 
 // check if packed bytes are crc valid (works on packed byte arrays like FST4 CRC functions)
 bool ftx_check_crc_packed(const uint8_t a91_packed[]);
 
 // check if bits are crc valid (legacy interface, works on unpacked bit arrays)
-bool ftx_check_crc(const uint8_t a91[]);
+bool ftx_check_crc(const uint8_t a91[FTX_LDPC_K]);
 
 #ifdef __cplusplus
 }

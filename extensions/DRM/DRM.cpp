@@ -318,7 +318,6 @@ void DRM_poll(int rx_chan)
 
 static s2_t *drm_mmap(char *fn, int *words)
 {
-    int n;
     char *file;
     int fd;
     struct stat st;

@@ -165,7 +165,6 @@ namespace ale {
         int samp_count_per_symbol;
         int activity_cnt;
         int active;
-        int cmd_freq_Hz;
         int secs, timer_samps;
         double frequency;
         

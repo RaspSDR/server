@@ -71,7 +71,6 @@ static void fsk_file_data(int rx_chan, int chan, int nsamps, TYPEMONO16 *samps, 
 bool fsk_msgs(char *msg, int rx_chan)
 {
 	fsk_chan_t *e = &fsk_chan[rx_chan];
-	int n;
 	
 	//printf("### fsk_msgs RX%d <%s>\n", rx_chan, msg);
 	

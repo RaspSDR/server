@@ -2,6 +2,7 @@
 #include "text.h"
 #include <stdlib.h>
 #include <string.h>
+#include <inttypes.h>
 
 #define LOG_LEVEL LOG_WARN
 #include "debug.h"
@@ -12,7 +13,6 @@
 
 ////////////////////////////////////////////////////// Static function prototypes //////////////////////////////////////////////////////////////
 
-static bool trim_brackets(char* result, const char* original, int length);
 static void add_brackets(char* result, const char* original, int length);
 
 /// Compute hash value for a callsign and save it in a hash table via the provided callsign hash interface.
@@ -240,7 +240,7 @@ ftx_message_rc_t ftx_message_encode_nonstd(ftx_message_t* msg, ftx_callsign_hash
     {
         // choose which of the callsigns to encode as plain-text (58 bits) or hash (12 bits)
         iflip = 0; // call_de will be sent plain-text
-        if (call_de[0] == '<' && call_de[len_call_to - 1] == '>')
+        if (call_de[0] == '<' && call_de[len_call_de - 1] == '>')
         {
             iflip = 1;
         }
@@ -420,7 +420,7 @@ ftx_message_rc_t ftx_message_decode_nonstd(const ftx_message_t* msg, ftx_callsig
 
     // Extract i3 (bits 74..76)
     uint8_t i3 = (msg->payload[9] >> 3) & 0x07u;
-    LOG(LOG_DEBUG, "decode_nonstd() n12=%04x n58=%08llx iflip=%d nrpt=%d icq=%d i3=%d\n", n12, n58, iflip, nrpt, icq, i3);
+    LOG(LOG_DEBUG, "decode_nonstd() n12=%04x n58=%08" PRIx64 " iflip=%d nrpt=%d icq=%d i3=%d\n", n12, n58, iflip, nrpt, icq, i3);
 
     // Decode one of the calls from 58 bit encoded string
     char call_decoded[14];
@@ -522,29 +522,13 @@ void ftx_message_print(ftx_message_t* msg)
     {
         if (i > 0)
             printf(" ");
-        printf("%02x", msg->payload[i]));
+        printf("%02x", msg->payload[i]);
     }
     printf("]");
 }
 #endif
 
 /////////////////////////////////////////////////////////// Static functions /////////////////////////////////////////////////////////////////
-
-static bool trim_brackets(char* result, const char* original, int length)
-{
-    if (original[0] == '<' && original[length - 1] == '>')
-    {
-        memcpy(result, original + 1, length - 2);
-        result[length - 2] = '\0';
-        return true;
-    }
-    else
-    {
-        memcpy(result, original, length);
-        result[length] = '\0';
-        return false;
-    }
-}
 
 static void add_brackets(char* result, const char* original, int length)
 {
@@ -690,8 +674,6 @@ static int32_t pack28(const char* callsign, const ftx_callsign_hash_interface_t*
 
     if (starts_with(callsign, "CQ_") && length < 8)
     {
-        int nnum = 0, nlet = 0;
-
         // TODO: decode CQ_nnn or CQ_abcd
         LOG(LOG_WARN, "CQ_nnn/CQ_abcd detected, not implemented\n");
         return -1;
@@ -865,7 +847,7 @@ static bool pack58(const ftx_callsign_hash_interface_t* hash_if, const char* cal
         return false;
 
     *n58 = result;
-    LOG(LOG_DEBUG, "pack58('%s')=%016llx\n", callsign, *n58);
+    LOG(LOG_DEBUG, "pack58('%s')=%016" PRIx64 "\n", callsign, *n58);
     return true;
 }
 
@@ -885,7 +867,7 @@ static bool unpack58(uint64_t n58, const ftx_callsign_hash_interface_t* hash_if,
     // The decoded string will be right-aligned, so trim all whitespace (also from back just in case)
     trim_copy(callsign, c11);
 
-    LOG(LOG_DEBUG, "unpack58(%016llx)=%s\n", n58_backup, callsign);
+    LOG(LOG_DEBUG, "unpack58(%016" PRIx64 ")=%s\n", n58_backup, callsign);
 
     // Save the decoded call in a hash table for later
     if (strlen(callsign) >= 3)

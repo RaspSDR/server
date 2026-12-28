@@ -19,7 +19,6 @@ static ibp_scan_t ibp_scan[MAX_RX_CHANS];
 bool ibp_scan_msgs(char *msg, int rx_chan)
 {
 	ibp_scan_t *e = &ibp_scan[rx_chan];
-	int n;
 	
 	//printf("### ibp_scan_msgs RX%d <%s>\n", rx_chan, msg);
 	

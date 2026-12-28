@@ -974,7 +974,7 @@ void c2s_admin(void* param) {
                     int xmax, xmin, ymax, ymin;
                     xmax = ymax = INT_MIN;
                     xmin = ymin = INT_MAX;
-                    for (k = 0; k < gps.POS_len; k++) {
+                    for (k = 0; k < (int) gps.POS_len; k++) {
                         sb = kstr_asprintf(sb, "%s%.6f,%.6f", k ? "," : "", gps.POS_data[k].lat, gps.POS_data[k].lon);
                         if (gps.POS_data[k].lat != 0) {
                             int x = gps.POS_data[k].x;

@@ -1435,7 +1435,9 @@ static bool _cfg_load_json(cfg_t* cfg) {
     FILE* fp;
     scallz("_cfg_load_json fopen", (fp = fopen(cfg->filename, "r")));
     n = fread(cfg->json, 1, cfg->json_buf_size, fp);
-    assert(n >= 0 && n < cfg->json_buf_size); // n == 0 if e.g. a curl -Output fails and file is zero length
+    // NB: n is the fread() count, so it is size_t; json_buf_size is the int size
+    // of the buffer including the NUL slot that cfg->json[n] below writes into.
+    assert(n < (size_t) cfg->json_buf_size); // n == 0 if e.g. a curl -Output fails and file is zero length
     fclose(fp);
 
     // turn into a string

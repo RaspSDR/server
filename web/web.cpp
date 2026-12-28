@@ -1130,7 +1130,11 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
 
     bool dirty = false; // must never return a 304 if a %[] substitution was made!
     if (!isAJAX && suffix && (strcmp(suffix, ".html") == 0)) {
-        int nsize = edata_size;
+        // Two different lengths: ssize is the length of the generated asset being
+        // scanned and never changes; nsize is the capacity of the copy being built
+        // and grows with each %[substitution]. Both are counted in int below.
+        int ssize = (int) edata_size;
+        int nsize = ssize;
         html_data = (char*)kiwi_imalloc("html_data", nsize);
         free_html_data = true;
         char *cp = (char*)edata_data, *np = html_data, *pp;
@@ -1138,17 +1142,32 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
 
         // printf("checking for \"%%[\": %s %d\n", uri, nsize);
 
-        for (cl = nl = 0; cl < edata_size;) {
-            if (*cp == '%' && *(cp + 1) == '[') {
+        for (cl = nl = 0; cl < ssize;) {
+            // cl is the source index, so this also keeps the peek at the '[' in bounds
+            if (cl + 2 < ssize && *cp == '%' && *(cp + 1) == '[') {
+                char *start = cp;                 // at the '%'
+                int c0 = cl;                      // its index in the asset
                 cp += 2;
                 cl += 2;
                 pp = cp;
                 pl = 0;
-                while (*cp != ']' && cl < edata_size) {
+                while (cl < ssize && *cp != ']') {
                     cp++;
                     cl++;
                     pl++;
                 }
+
+                // a "%[" with no closing "]" in the rest of the asset is literal text:
+                // the id lookup would be meaningless and the write below could go past
+                // the end of html_data, so copy what is left and stop scanning
+                if (cl == ssize) {
+                    int rest = ssize - c0;
+                    memcpy(np, start, rest);
+                    np += rest;
+                    nl += rest;
+                    break;
+                }
+
                 cp++;
                 cl++;
 

@@ -47,3 +47,8 @@ const notCreated = message(302);
 assert.match(notCreated, /not configured/i);
 assert.ok(!/successfully/.test(notCreated), 'a run that wrote no configuration is not a success');
 assert.ok(!/internal error/.test(notCreated), 'it is a known outcome, not an unknown one');
+
+// where the operator is told to look has to be where the server actually wrote
+// noip2's words: init/duc.cpp decides, ui/admin.cpp reports them with clprintf,
+// which reaches the admin Server log, not the Console (a shell in its own page)
+assert.match(notCreated, /Server log/);

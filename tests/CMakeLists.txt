@@ -3,8 +3,9 @@
 #
 # Everything here compiles the receiver or extension sources on its own instead
 # of linking websdr.bin, so the same tests can run on the ARM target
-# (-DKIWI_TESTS=ON). native_mqtt and native_update are the exception: they drive
-# the browser-harness binary and are only added for a NATIVE_HARNESS build.
+# (-DKIWI_TESTS=ON). native_mqtt, native_update and native_upload are the
+# exception: they drive the browser-harness binary and are only added for a
+# NATIVE_HARNESS build.
 #
 
 # keep the executables in the top build directory, where the documentation and
@@ -167,6 +168,11 @@ if(NATIVE_HARNESS AND NODE_COMMAND)
         COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/native_update_test.js
             --binary $<TARGET_FILE:websdr.bin>
     )
-    set_tests_properties(native_mqtt native_update PROPERTIES RUN_SERIAL TRUE)
-    set_tests_properties(native_update PROPERTIES TIMEOUT 300)
+    add_test(
+        NAME native_upload
+        COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/native_upload_test.js
+            --binary $<TARGET_FILE:websdr.bin>
+    )
+    set_tests_properties(native_mqtt native_update native_upload PROPERTIES RUN_SERIAL TRUE)
+    set_tests_properties(native_update native_upload PROPERTIES TIMEOUT 300)
 endif()

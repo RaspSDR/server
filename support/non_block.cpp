@@ -105,7 +105,6 @@ int child_status_exit(int status, bool error_exit) {
 
 // returns (poll_msec == NO_WAIT)? child_pid : child_status
 int child_task(const char* pname, funcP_t func, int poll_msec, void* param) {
-    int i;
 
     // If the child is not going to be waited for because poll_msec == NO_WAIT then it will end up as
     // a zombie process unless we eventually wait for it.
@@ -141,15 +140,14 @@ int child_task(const char* pname, funcP_t func, int poll_msec, void* param) {
         return child_pid; // don't wait
     }
 
-    int pid = 0, status, polls = 0;
+    int pid = 0, status;
     do {
         if (pid == 0) {
             TaskSleepMsec(poll_msec);
-            polls += poll_msec;
         }
         status = 0;
         pid = waitpid(child_pid, &status, WNOHANG);
-        // lprintf("==== child_task: waitpid child_pid=%d pid=%d pname=%s status=%d poll=%d polls=%d\n", child_pid, pid, pname, status, poll_msec, polls);
+        // lprintf("==== child_task: waitpid child_pid=%d pid=%d pname=%s status=%d poll=%d\n", child_pid, pid, pname, status, poll_msec);
         // if (pid == 0) lprintf("==== child_task: child_pid=%d NOT YET\n", child_pid);
         // if (pid == child_pid) lprintf("==== child_task: child_pid=%d DONE\n", child_pid);
         // if (pid < 0) lprintf("==== child_task: child_pid=%d ERROR\n", child_pid);

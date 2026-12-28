@@ -84,11 +84,11 @@ static void shmem_child_sig_handler(int signo) {
     // if (ipc->child_sig == SIG_IPC_WSPR) real_printf("CHILD sig..\n");
 }
 
-#define SIG_CHECK(sig, val)                                 \
-    {                                                       \
-        sigset_t checkmask;                                 \
-        sigprocmask(0, NULL, &checkmask);                   \
-        assert(sigismember(&oldmask, ipc->child_sig) == 0); \
+#define SIG_CHECK(sig, val)                             \
+    {                                                   \
+        sigset_t checkmask;                             \
+        sigprocmask(0, NULL, &checkmask);               \
+        assert(sigismember(&checkmask, sig) == (val));  \
     }
 
 static void shmem_child_task(void* param) {
@@ -97,7 +97,7 @@ static void shmem_child_task(void* param) {
     sig_arm(ipc->child_sig, shmem_child_sig_handler);
 
     // see: www.gnu.org/software/libc/manual/html_node/Sigsuspend.html
-    sigset_t newmask, oldmask, checkmask;
+    sigset_t newmask, oldmask;
     sigemptyset(&newmask);
     sigaddset(&newmask, ipc->child_sig);
     sigprocmask(SIG_BLOCK, &newmask, &oldmask);         // newmask has child_sig blocked, oldmask has it enabled

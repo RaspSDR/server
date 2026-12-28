@@ -97,6 +97,20 @@ void kstr_init() {
 #endif
 }
 
+// Command parsers scan into allocated strings with the %m conversions, e.g. "SET geo=%127ms".
+// clang's -Wfortify-source compares the conversion width with __builtin_object_size()
+// of the argument, which for %m is the char* variable itself (4 bytes on ARM) and not
+// the buffer that scanf() allocates for it, so every %Nms site is reported as an
+// overflow. Scanning through vsscanf() here keeps the fortify checks enabled for the
+// ordinary sscanf()/snprintf() calls, which do get checked.
+int kstr_sscanf(const char* s, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsscanf(s, fmt, ap);
+    va_end(ap);
+    return n;
+}
+
 static kstring_t* kstr_obj(char* s_kstr_cstr) {
     // implicit: if (s_kstr_cstr == NULL) return NULL
     kstring_t* ks = (kstring_t*)s_kstr_cstr;
@@ -162,7 +176,8 @@ static char* kstr_malloc(kstr_malloc_e type, char* s_kstr_cstr, int size) {
     return (char*)ks;
 }
 
-// debugging only -- caller should really free
+#if 0
+// debugging only -- caller should really free; referenced only by the disabled kstr_cat trace
 static char* kstr_what(char* s_kstr_cstr) {
     char* p;
 
@@ -177,6 +192,7 @@ static char* kstr_what(char* s_kstr_cstr) {
     }
     return p;
 }
+#endif
 
 // return C-string pointer from kstr object
 // s_kstr_cstr: kstr|C-string|NULL
@@ -474,16 +490,16 @@ typedef struct {
 } esc_HTML_t;
 
 static esc_HTML_t esc_HTML[] = {
-    '<', "&lt;",
-    '>', "&gt;",
-    '&', "&amp;",
-    '"', "&quot;",
-    '\'', "&apos;"
+    { '<', "&lt;" },
+    { '>', "&gt;" },
+    { '&', "&amp;" },
+    { '"', "&quot;" },
+    { '\'', "&apos;" }
 };
 
 // slow, but doesn't matter given who the current users are
 char* kiwi_str_escape_HTML(char* str, int* printable, int* UTF) {
-    int i, n;
+    int n;
     char* s;
     esc_HTML_t* esc;
 
@@ -570,7 +586,6 @@ static char dst_static[N_DST_STATIC][N_DST_STATIC_BUF];
 char* kiwi_str_ASCII_static(char* src, int which) {
     if (src == NULL) return NULL;
     check(which < N_DST_STATIC);
-    int i, sl = strlen(src), dl = 0;
     char* dp = dst_static[which];
     *dp = '\0';
     for (char* sp = src; *sp; sp++) {
@@ -1014,7 +1029,7 @@ kstr_t* kstr_list_int(const char* head, const char* fmt, const char* tail, int* 
 // str_hash_init(rx_common_cmd): no unique hashes within max_hash_len=10 limit, collisions=7
 
 void str_hash_init(const char* id, str_hash_t* hashp, str_hashes_t* hashes, bool debug) {
-    int i, hash_len, cidx;
+    int hash_len, cidx;
     u4_t maxval;
     bool okay;
 

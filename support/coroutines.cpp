@@ -379,10 +379,9 @@ const char* _TaskName(const char* name, bool free_name) {
     return ct->name;
 }
 
+// no-op: the coroutine scheduler has no per-task minimum run time, the value is
+// not remembered anywhere (see the TODO list)
 void TaskMinRun(u4_t minrun_us) {
-    struct Task* t = current;
-
-    // t->minrun = minrun_us;
 }
 
 u4_t TaskFlags() {

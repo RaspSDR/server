@@ -54,12 +54,17 @@ Boston, MA  02110-1301, USA.
 // process non-websocket connections
 // check_ip_blacklist() done by caller
 char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
-    int i, j, n;
+    int i, j, n = 0;
     char *sb, *sb2, *sb3;
     rx_stream_t* st;
     char* uri = (char*)mc->uri;
     char* ip_unforwarded = ip_remote(mc);
-    bool isLocalIP = isLocal_ip(ip_unforwarded);
+    // isLocal_ip() covers the private networks only and reports loopback
+    // separately; the receiver connections in rx_server.cpp and the ip
+    // blacklist treat loopback as local, and these endpoints have to as well
+    // or an upload from the receiver itself is rejected
+    bool is_loopback;
+    bool isLocalIP = isLocal_ip(ip_unforwarded, &is_loopback) || is_loopback;
 
     if (*uri == '/') uri++;
     int sl = strlen(uri);
@@ -102,7 +107,10 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
     // Using AJAX to upload a file to the server is required because browser javascript doesn't have access to the
     // filesystem of the client. But a FormData() object passed to kiwi_ajax_send() can specify a file.
     case AJAX_PHOTO: {
-        char vname[64], fname[64]; // mg_parse_multipart() checks size of these
+        // mg_parse_multipart() checks the size of these, and returns before
+        // initializing them for a body that isn't multipart at all (both
+        // handlers print them unconditionally)
+        char vname[64] = "", fname[64] = "";
         const char* data = NULL;
         int data_len = 0, rc = 0;
 
@@ -123,23 +131,33 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
         }
 
         if (rc == 0) {
-            mg_parse_multipart(mc->content, mc->content_len,
-                               vname, sizeof(vname), fname, sizeof(fname), &data, &data_len);
-
-            if (data_len < PHOTO_UPLOAD_MAX_SIZE) {
-                if (data[0] == 0xff && data[1] == 0xd8 &&
-                    data[data_len - 2] == 0xff && data[data_len - 1] == 0xd9) {
-                    FILE* fp;
-                    scallz("fopen photo", (fp = fopen(DIR_CFG "/photo.upload", "w")));
-                    scall("fwrite photo", (n = fwrite(data, 1, data_len, fp)));
-                    fclose(fp);
-                }
-                else {
-                    rc = 2;
-                }
+            // NB: mg_parse_multipart() returns 0 and leaves data/data_len alone when the
+            // body is not multipart at all
+            if (mg_parse_multipart(mc->content, mc->content_len,
+                                   vname, sizeof(vname), fname, sizeof(fname), &data, &data_len) == 0) {
+                rc = 3;
             }
-            else {
+        }
+
+        if (rc == 0) {
+            if (data_len >= PHOTO_UPLOAD_MAX_SIZE) {
                 rc = 4;
+            }
+
+            // NB: the JPEG markers have to be compared as unsigned bytes. char is signed
+            // on ARM and x86, so data[n] == 0xff/0xd8/0xd9 was never true and every
+            // upload was rejected.
+            else if (data_len < 4 ||
+                     (u1_t)data[0] != 0xff || (u1_t)data[1] != 0xd8 ||
+                     (u1_t)data[data_len - 2] != 0xff || (u1_t)data[data_len - 1] != 0xd9) {
+                rc = 2;
+            }
+
+            else {
+                FILE* fp;
+                scallz("fopen photo", (fp = fopen(DIR_CFG "/photo.upload", "w")));
+                scall("fwrite photo", (n = fwrite(data, 1, data_len, fp)));
+                fclose(fp);
             }
         }
 
@@ -159,9 +177,15 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
     // Using AJAX to upload a file to the server is required because browser javascript doesn't have access to the
     // filesystem of the client. But a FormData() object passed to kiwi_ajax_send() can specify a file.
     case AJAX_DX: {
-        char vname[64], fname[64]; // mg_parse_multipart() checks size of these
-        const char* data;
-        int type, idx, rc = 0, line = 0, status, key_cmp, data_len;
+        // mg_parse_multipart() checks the size of these, and returns before
+        // initializing them for a body that isn't multipart at all (both
+        // handlers print them unconditionally)
+        char vname[64] = "", fname[64] = "";
+        const char* data = NULL;
+        int data_len = 0;
+        // type and idx are read by the fail: cleanup and by dxp below, so they must be
+        // initialized for the paths that get there before the form field is examined
+        int type = -1, idx = 0, rc = 0, line = 0, status, key_cmp;
         char** s_a = NULL;
         int s_size = 0;
         char* r_buf = NULL;
@@ -183,8 +207,13 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
         TMEAS(u4_t start = timer_ms();)
         TMEAS(printf("DX UPLOAD: START saving to dx.json\n");)
 
-        mg_parse_multipart(mc->content, mc->content_len,
-                           vname, sizeof(vname), fname, sizeof(fname), &data, &data_len);
+        // NB: a non-multipart body returns 0 and leaves data/data_len NULL/0, which the
+        // CSV handling below would then use as a buffer
+        if (mg_parse_multipart(mc->content, mc->content_len,
+                               vname, sizeof(vname), fname, sizeof(fname), &data, &data_len) == 0) {
+            rc = 3;
+            goto fail;
+        }
         // printf("DX UPLOAD: vname=%s fname=%s\n", vname, fname);
 
         if (data_len >= DX_UPLOAD_MAX_SIZE) {

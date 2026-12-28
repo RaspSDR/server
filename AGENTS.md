@@ -418,11 +418,38 @@ The uploaded binary is temporary: `/etc/init.d/sdrd` `start_pre()` copies
 `/media/mmcblk0p1/websdr.bin` into the RAM disk, so removing the installed
 binary and starting the service is enough to get the production build back; no
 reboot is needed. `cp -u` does not replace a newer file, so the remove is
-required. The same `start_pre()` re-copies `/media/mmcblk0p1/config/` and
-restores the committed `/root/config` through `lbu`, so keep any test
-configuration edits in `/root/config` and expect the card copy to win at the
-next service start. A reboot also discards `/root`; do not describe either path
-as a persistent deployment.
+required. A reboot also discards `/root`; do not describe the binary as a
+persistent deployment.
+
+The configuration is not temporary. Every configuration save
+(`_cfg_write_file()` in `init/cfg.cpp`, and the proxy registration in
+`ui/admin.cpp`) remounts the card read-write through `sd_enable()` and runs
+`cp -f /root/config/* /media/mmcblk0p1/config/`, and `start_pre()` copies the
+card's configuration back into the RAM disk at every service start. A setting
+changed in the admin UI during a test therefore survives a reboot, and so does
+any other file that happens to be in `/root/config` when a save happens: a
+program that keeps its own files there (`noip2` writes its configuration and
+temporary files to `/root/config`) has them copied onto the production image.
+`lbu ex` in `start_pre()` restores the Alpine overlay, whose archive on the card
+covers `/etc`, not the server configuration, so it does not undo this.
+
+After a test that touched `/root/config`, check both copies before finishing:
+
+```sh
+ssh root@web-888.local 'ls -l /root/config /media/mmcblk0p1/config'
+```
+
+Remove test files and restore changed settings in the card copy as well, which
+needs a read-write remount:
+
+```sh
+ssh root@web-888.local 'mount -o remount,rw /media/mmcblk0p1'
+# change /media/mmcblk0p1/config, then:
+ssh root@web-888.local 'sync && mount -o remount,ro /media/mmcblk0p1'
+```
+
+Stop `sdrd` before restoring files so a save cannot overwrite them, then start
+it again and check that the settings came back from the card copy.
 
 After testing, stop the foreground process. To continue running the temporary
 binary under supervision before a reboot, start `sdrd`:

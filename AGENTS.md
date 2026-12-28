@@ -312,6 +312,23 @@ FPGA loading, `/dev/zynqsdr` I/O, PPS timing, ADC clock tuning, real-time DSP,
 or receiver concurrency. A successful native browser-harness run is not
 production or device validation.
 
+Test behavior changes on the real receiver as well as in the harness. Anything
+that touches the receiver data path, networking, the web UI, the update path or
+shared memory has to be exercised on the development board described in
+"WEB-888 hardware validation": cross compile for ARM, stop `sdrd`, start the new
+binary there, and drive the changed path from a real client. The login recorded
+in that section is enough for non-interactive `ssh`/`scp` from the host, but
+start the server itself in a terminal you keep open so startup and hardware
+errors stay visible. Read `/status` first and do not interrupt connected users.
+A `Debug` ARM cross build run the same way is the only way to find out whether
+the project assertions hold on the target, because the deployed `Release` build
+compiles them out.
+
+Leave the receiver in a working state when a device test ends: delete any file
+the test wrote under `/root/config`, and either restart `sdrd` with the tested
+binary or let the user reboot so the production image repopulates the `/root`
+RAM disk. Never leave the service stopped.
+
 ### Continuous integration
 
 `.github/workflows/build.yml` runs two jobs on every push, and both are the
@@ -331,8 +348,13 @@ together with the build and test documentation when either changes.
 
 ### WEB-888 hardware validation
 
-The development receiver is reachable as `root@web-888.local`. Check that no
-users are connected before interrupting the production service:
+The development receiver is reachable as `root@web-888.local`. Login is the
+`root` account with the lab password `changeme`; use `sshpass -p changeme ssh
+root@web-888.local` for non-interactive commands when no host key is installed.
+This is a lab credential for the receiver on the private network only: do not
+add any other secret to this file, and do not reuse that password elsewhere.
+
+Check that no users are connected before interrupting the production service:
 
 ```sh
 curl -fsS http://web-888.local:8073/status
@@ -439,6 +461,27 @@ the existing `known_hosts` entry merely to continue a test.
   their remotes, and a gitlink that only exists locally fails the run during
   checkout. `git submodule status --recursive` matches the remote only after
   the push.
+- A new warning in first-party code stops the build. Fix it; do not add a
+  `-Wno-*` entry to `KIWI_DEFERRED_WARNINGS` unless the fix is recorded as an
+  item in `TODO-warnings.md`.
+- Cover the behavior you change, and write enough of it to be useful: a fix for
+  a latent defect needs a test that fails before the fix and passes after it.
+  Exercise the rejection and error paths a fix introduces (bad input, short or
+  wrong-format payloads, missing authorization), not only the successful case,
+  and keep the assertions on observable results such as returned status or
+  written files rather than on log text.
+- Pick the cheapest layer that can observe the behavior: a Node `vm` test for
+  client-side logic and ordering, a CTest C/C++ test for DSP and pure
+  functions, a native-harness browser test for client/server protocol paths
+  such as the admin WebSocket and the admin AJAX uploads, and the receiver
+  itself for FPGA, ADC, PPS and real receiver concurrency.
+- Register new tests with CTest in `tests/CMakeLists.txt`, and add the ones that
+  need a browser or the harness to `npm test` so CI runs them. A check that
+  needs the physical receiver cannot run in CI, so state the device check and
+  its result in the change description instead of assuming it.
+- Restore state a test changes: put back configuration files it replaced and
+  delete files it wrote, both under `build*/config` and in `/root/config` on the
+  receiver.
 - Do not commit binaries, debug symbols, generated configuration, downloaded
   schedules, or other contents of `build/`.
 

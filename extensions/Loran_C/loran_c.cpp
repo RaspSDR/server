@@ -47,7 +47,7 @@ typedef struct {
 	#define	NCH 2
 	loran_c_ch_t ch[NCH];
 
-	u1_t scope[MAX_BUCKET];
+	u1_t scope[MAX_BUCKET + 1]; // [0] is the channel, then one entry per bucket (nbucket <= MAX_BUCKET)
 	bool redraw_legend;
 } loran_c_t;
 
@@ -90,7 +90,7 @@ static void loran_c_data(int rx_chan, int instance, int nsamps, TYPEMONO16 *samp
 				//printf("scope: ");
 				if (c->gain == 0) {		// auto-scale
 					c->max = 0;
-					for (j=0; j < c->nbucket; j++) {
+					for (j=0; j < (int) c->nbucket; j++) {
 						if (c->avg[j] > c->max)
 							c->max = c->avg[j];
 					}
@@ -102,7 +102,7 @@ static void loran_c_data(int rx_chan, int instance, int nsamps, TYPEMONO16 *samp
 				}
 				//if (ch == 0) printf("ch%d gain %f max %f navgs %d\n", ch, c->gain, c->max, c->navgs);
 
-				for (j=0; j < c->nbucket; j++) {
+				for (j=0; j < (int) c->nbucket; j++) {
 					int scope;
 					
 					float avg = c->avg[j];
@@ -132,7 +132,7 @@ static void loran_c_data(int rx_chan, int instance, int nsamps, TYPEMONO16 *samp
 	
 					//printf("ch%d restart CMA %d\n", ch, c->avg_param_i);
 	
-					for (j=0; j < c->nbucket; j++) {
+					for (j=0; j < (int) c->nbucket; j++) {
 						c->avg[j] = 0;
 					}
 	
@@ -144,7 +144,7 @@ static void loran_c_data(int rx_chan, int instance, int nsamps, TYPEMONO16 *samp
 
 				if (bn == 0)
 					c->navgs++;
-				if (bn < c->nbucket-1) {
+				if (bn >= 0 && bn + 1 < (int) c->nbucket) {
 					c->avg[bn] = (c->avg[bn] * c->navgs) + pwr;
 					c->avg[bn] /= c->navgs + 1;
 				}
@@ -158,12 +158,12 @@ static void loran_c_data(int rx_chan, int instance, int nsamps, TYPEMONO16 *samp
 						c->dsp_samps = 0;
 					}
 	
-					for (j=0; j < c->nbucket; j++) {
+					for (j=0; j < (int) c->nbucket; j++) {
 						c->avg[j] = 0;
 					}
 				}
 				
-				if (bn < c->nbucket-1) {
+				if (bn >= 0 && bn + 1 < (int) c->nbucket) {
 					#define DECAY c->avg_param_i
 					c->avg[bn] += (pwr - c->avg[bn]) / DECAY;
 				}
@@ -177,12 +177,12 @@ static void loran_c_data(int rx_chan, int instance, int nsamps, TYPEMONO16 *samp
 						c->dsp_samps = 0;
 					}
 	
-					for (j=0; j < c->nbucket; j++) {
+					for (j=0; j < (int) c->nbucket; j++) {
 						c->avg[j] = 0;
 					}
 				}
 				
-				if (bn < c->nbucket-1) {
+				if (bn >= 0 && bn + 1 < (int) c->nbucket) {
 					float iir_gain = 1.0 - expf(-(c->avg_param_f) * pwr/CUTESDR_MAX_VAL);
 					c->avg[bn] += (pwr - c->avg[bn]) * iir_gain;
 				}
@@ -229,7 +229,8 @@ bool loran_c_msgs(char *msg, int rx_chan)
 	
 	int i_gri;
 	n = sscanf(msg, "SET gri%d=%d", &ch, &i_gri);
-	if (n == 2) {
+	// NB: ch comes from the client and indexes e->ch[], so it is checked everywhere
+	if (n == 2 && ch >= 0 && ch < NCH) {
 		c = &(e->ch[ch]);
 		init_gri(e, ch, i_gri);
 		printf("LORAN_C: RX%d ch%d srate=%.1f/%d GRI=%d samp_per_GRI=%.1f nbucket=%d MAX_BUCKET=%d\n",
@@ -241,7 +242,7 @@ bool loran_c_msgs(char *msg, int rx_chan)
 
 	int offset;
 	n = sscanf(msg, "SET offset%d=%d", &ch, &offset);
-	if (n == 2) {
+	if (n == 2 && ch >= 0 && ch < NCH) {
 		c = &(e->ch[ch]);
 		c->offset = (c->offset + offset) % c->nbucket;
 		c->restart = true;
@@ -251,7 +252,7 @@ bool loran_c_msgs(char *msg, int rx_chan)
 	
 	int gain;
 	n = sscanf(msg, "SET gain%d=%d", &ch, &gain);
-	if (n == 2) {
+	if (n == 2 && ch >= 0 && ch < NCH) {
 		// 0 .. -100 dB of CUTESDR_MAX_VAL
 		c = &(e->ch[ch]);
 		c->gain = gain? pow(10.0, ((float) -gain) / 10.0) : 0;
@@ -261,7 +262,7 @@ bool loran_c_msgs(char *msg, int rx_chan)
 	
 	int avg_algo;
 	n = sscanf(msg, "SET avg_algo%d=%d", &ch, &avg_algo);
-	if (n == 2) {
+	if (n == 2 && ch >= 0 && ch < NCH) {
 		c = &(e->ch[ch]);
 		c->avg_algo = avg_algo;
 		c->restart = true;
@@ -270,7 +271,7 @@ bool loran_c_msgs(char *msg, int rx_chan)
 	
 	double avg_param;
 	n = sscanf(msg, "SET avg_param%d=%lf", &ch, &avg_param);
-	if (n == 2) {
+	if (n == 2 && ch >= 0 && ch < NCH) {
 		c = &(e->ch[ch]);
 		c->avg_param_f = avg_param;
 		c->avg_param_i = lround(avg_param);

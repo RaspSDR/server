@@ -47,14 +47,6 @@ static void fill_noise(TYPEMONO16* buf, int n, double amplitude)
         buf[i] = (TYPEMONO16) lround(next_noise() * amplitude);
 }
 
-static void fill_noise(TYPECPX* buf, int n, double amplitude)
-{
-    for (int i = 0; i < n; i++) {
-        buf[i].re = (TYPEREAL) (next_noise() * amplitude);
-        buf[i].im = (TYPEREAL) (next_noise() * amplitude);
-    }
-}
-
 // run a settled tone through CFir and compare the output amplitude with the
 // input amplitude
 static double fir_gain_at(CFir& fir, float freq)

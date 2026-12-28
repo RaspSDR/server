@@ -231,8 +231,8 @@ int day(char *s)
 
 int main(int argc, char *argv[])
 {
-    int i, j, n;
-    char c, *s;
+    int i, n;
+    char c;
     int max_ident = 0;
     int types_total = 0;
 
@@ -310,6 +310,7 @@ int main(int argc, char *argv[])
 
         // debug UTF-8 in ident field
         #if OPT_DEBUG_UTF_8
+            int j;
             char ident2[256];
             u1_t *ip, *ip2;
             bool dump_ident = false;
@@ -358,7 +359,7 @@ int main(int argc, char *argv[])
     #endif
         
         double f = freq;
-        double r = f - floor(f);
+        double r __attribute__((unused)) = f - floor(f); // used only by the commented-out filter below
         if (0) {
         //if (1) {
         //if (sl_iden > 24) {
@@ -487,7 +488,9 @@ int main(int argc, char *argv[])
 
         // DOW decoding
         // FIXME: support some of the other lesser-used types?
+#ifdef OPT_DOW
         bool bcast = ((flags & DX_TYPE) == DX_BCAST);
+#endif
         u2_t dow_mask = 0;
         if (dow[0] == '\0') {
             dow_mask = DX_DOW;

@@ -32,7 +32,7 @@ typedef struct {
 	
 	bool task_created;
 	tid_t tid;
-	int rd_pos;
+	u4_t rd_pos;
 	bool seq_init;
 	u4_t seq;
 

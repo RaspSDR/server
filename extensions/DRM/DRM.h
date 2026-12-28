@@ -44,7 +44,8 @@ typedef struct {
 	bool init;
 	int rx_chan;
 	tid_t tid;
-	int iq_rd_pos, iq_bpos, remainingIQ;
+	u4_t iq_rd_pos;
+	int iq_bpos, remainingIQ;
 	bool monitor, reset;
 	int run;
 	u4_t debug;

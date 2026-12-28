@@ -118,7 +118,7 @@ static void acars_feed_task(void *param)
         acars_chan_t *e = &acars_chan[rx_chan];
         rx_dpump_t *rx = &rx_dpump[rx_chan];
 
-        while ((u4_t) e->rd_pos != rx->real_wr_pos) {
+        while (e->rd_pos != rx->real_wr_pos) {
             if (rx->real_seqnum[e->rd_pos] != e->seq) {
                 if (e->seq_init) {
                     u4_t got = rx->real_seqnum[e->rd_pos];
@@ -131,7 +131,7 @@ static void acars_feed_task(void *param)
             }
             e->seq++;
 
-            int rd_pos = e->rd_pos;
+            u4_t rd_pos = e->rd_pos;
             if (e->input_pipe >= 0) {
                 const char *data = (const char *) &rx->real_samples_s2[rd_pos][0];
                 size_t remaining = sizeof(s2_t) * FASTFIR_OUTBUF_SIZE;

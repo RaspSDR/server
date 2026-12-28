@@ -41,6 +41,10 @@ typedef struct {
     TYPEREAL demod_samples_r[FASTFIR_OUTBUF_SIZE];
 
     // real mode input buf for cw, sstv, fax decoders etc.
+    // NB: both counters are buffer indices in [0, N_DPBUF), masked on every
+    // increment. The readers keep a private cursor of the same type (the
+    // rd_pos/iq_rd_pos members of the extension *_t structs), so a reader never
+    // compares a signed counter against these.
     std::atomic<u4_t> real_wr_pos, real_rd_pos;
     std::atomic<u4_t> real_seq;
     u4_t real_seqnum[N_DPBUF];

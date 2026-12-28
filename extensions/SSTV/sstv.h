@@ -193,7 +193,8 @@ typedef struct {
 	
 	bool task_created;
 	tid_t tid;
-	int rd_pos, rd_idx;
+	u4_t rd_pos;
+	int rd_idx;
 	bool seq_init;
 	u4_t seq;
 	

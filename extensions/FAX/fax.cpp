@@ -21,7 +21,8 @@ struct fax_t {
 	int rx_chan;
 	bool capture, task_created;
 	tid_t tid;
-	int rd_pos, wrL;
+	u4_t rd_pos;
+	int wrL;
 	u4_t timeL;
 	bool seq_init;
 	u4_t seq;

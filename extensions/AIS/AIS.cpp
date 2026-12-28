@@ -184,7 +184,7 @@ static void ais_task(void *param)
         ais_chan_t *e = &ais_chan[rx_chan];
         rx_dpump_t *rx = &rx_dpump[rx_chan];
 
-        while ((u4_t) e->rd_pos != rx->real_wr_pos) {
+        while (e->rd_pos != rx->real_wr_pos) {
             if (rx->real_seqnum[e->rd_pos] != e->seq) {
                 if (e->seq_init)
                     rcprintf(rx_chan, "AIS SEQ: @%d got %u expecting %u\n",

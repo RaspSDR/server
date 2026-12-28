@@ -71,7 +71,7 @@ static void hfdl_task(void *param)
 
             // TODO: Output to stdin of the dumper process
             // if (samps_c) *samps_c = &rx->iq_samples[e->rd_pos][0];
-            int rd_pos = e->rd_pos;
+            u4_t rd_pos = e->rd_pos;
             if (e->input_pipe) {
                 // write to the dumper process
                 size_t total_written = 0;

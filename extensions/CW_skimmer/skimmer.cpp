@@ -153,7 +153,7 @@ static void cw_skimmer_task(void* param) {
             e->seq++;
 
             // real_printf("%d ", e->rd_pos); fflush(stdout);
-            int rd_pos = e->rd_pos;
+            u4_t rd_pos = e->rd_pos;
             e->skimmer->AddSamples(&rx->real_samples_s2[rd_pos][0], FASTFIR_OUTBUF_SIZE);
             e->rd_pos = (rd_pos + 1) & (N_DPBUF - 1);
         }

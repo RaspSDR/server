@@ -24,7 +24,7 @@ typedef struct {
 	int run;
 	bool reset, test;
 	tid_t tid, dumphfdl_tid;
-	int rd_pos;
+	u4_t rd_pos;
 	bool seq_init;
 	u4_t seq;
 	

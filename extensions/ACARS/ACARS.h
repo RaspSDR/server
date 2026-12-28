@@ -18,7 +18,7 @@ typedef struct {
     bool test;
     tid_t feed_tid;
     tid_t decoder_tid;
-    int rd_pos;
+    u4_t rd_pos;
     bool seq_init;
     u4_t seq;
     pid_t pid;

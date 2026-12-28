@@ -1619,6 +1619,22 @@ function fetchJson(url) {
                 const hiddenStatusCleared =
                     w3_el('id-airband-adc-clock-status').textContent === '';
 
+                // 36 kHz is not an exact subdivision of either HF clock, so the
+                // HF option is not selectable and the field says what will run
+                adm.snd_rate = 2;
+                snd_rate_status();
+                const hfRateDisabled = w3_el('id-snd-rate').options[2].disabled;
+                const hfRateTitle = w3_el('id-snd-rate').options[2].title;
+                const hfRateNote = w3_el('id-snd-rate-desc').innerHTML;
+                adm.snd_rate = 1;
+                snd_rate_status();
+                const hfNoteCleared = w3_el('id-snd-rate-desc').innerHTML;
+                adm.airband = true;
+                adm.snd_rate = 2;
+                snd_rate_status();
+                const airbandRateSelectable =
+                    !w3_el('id-snd-rate').options[2].disabled;
+
                 return {
                     effective: [
                         airband_adc_clock_effective(0, 0),
@@ -1635,12 +1651,18 @@ function fetchJson(url) {
                     restoredEnabled,
                     staleFirstIgnored,
                     hiddenInHF,
-                    hiddenStatusCleared
+                    hiddenStatusCleared,
+                    hfRateDisabled,
+                    hfRateTitle,
+                    hfRateNote,
+                    hfNoteCleared,
+                    airbandRateSelectable
                 };
             } finally {
                 adm.airband = saved.airband;
                 adm.snd_rate = saved.sndRate;
                 adm.airband_adc_clock = saved.clock;
+                snd_rate_status();
                 airband_adc_clock_status();
             }
         });
@@ -3236,7 +3258,12 @@ function fetchJson(url) {
             !airbandClockAdmin.restoredEnabled ||
             !airbandClockAdmin.staleFirstIgnored ||
             !airbandClockAdmin.hiddenInHF ||
-            !airbandClockAdmin.hiddenStatusCleared)
+            !airbandClockAdmin.hiddenStatusCleared ||
+            !airbandClockAdmin.hfRateDisabled ||
+            !airbandClockAdmin.hfRateTitle.includes('HF mode') ||
+            !airbandClockAdmin.hfRateNote.includes('36 kHz is not available in HF mode') ||
+            airbandClockAdmin.hfNoteCleared.includes('36 kHz is not available') ||
+            !airbandClockAdmin.airbandRateSelectable)
             throw new Error(`invalid airband clock admin UI: ${JSON.stringify(airbandClockAdmin)}`);
         if (JSON.stringify(passband.visible) !== '{"left":400,"right":700,"width":300}' ||
             JSON.stringify(passband.clipped) !== '{"left":0,"right":100,"width":100}' ||

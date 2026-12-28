@@ -278,14 +278,20 @@ already sees every `.c` file in the tree.
     clock x rate matrix, the fallback never going up, and that a rounded
     decimator really does deliver a rate nobody asked for.
 
-    Still open: the admin "Receiver bandwidth" selector still lists 36 kHz in HF
-    and only snaps back to 24 kHz at the next restart; filtering the choices in
-    `web/kiwi/admin.js` would duplicate the matrix in JavaScript and need a
-    browser test, so it is left as a UI decision. Making the delivered rate the
-    authoritative one everywhere (the third option) is the audit-every-user-of-
-    `snd_rate` refactor and is deliberately not done. And the receiver still owes
-    the tone measurement: a 1 kHz input must appear at 1 kHz in HF at 12/24 kHz
-    and in airband at both profiles.
+    The admin page also stops offering the impossible pairing: `snd_rate_status()`
+    in `web/kiwi/admin.js` disables the 36 kHz entry in HF mode and states that
+    the receiver runs at 24 kHz. It needs no copy of the clock matrix because the
+    rule for this hardware reduces to "36 kHz only in airband" (both HF clocks,
+    122.88 and 61.44 MHz, fail the same test; airband can always reach 36 kHz by
+    using the 110.592 MHz profile). The admin-page section of
+    `tests/native_browser_smoke.js` pins it, and removing the helper fails that
+    test.
+
+    Still open: making the delivered rate the authoritative one everywhere (the
+    third option) is the audit-every-user-of-`snd_rate` refactor and is
+    deliberately not done. And the receiver still owes the tone measurement: a
+    1 kHz input must appear at 1 kHz in HF at 12/24 kHz and in airband at both
+    profiles.
 
 17. **Switching antenna clears the ADC dither setting - DONE, one receiver
     check left.** `GPIO_ANNENNA_MASK` was `0x7f`, which includes `GPIO_DITHER`

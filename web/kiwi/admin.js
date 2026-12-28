@@ -345,9 +345,9 @@ function control_html()
          ) +
          w3_div('ui-admin-control-field w3-restart',
             w3_div('ui-admin-control-field-title', 'Receiver bandwidth') +
-            w3_div('ui-admin-control-field-desc',
+            w3_div('id-snd-rate-desc ui-admin-control-field-desc',
                'Select the receiver sample-rate bandwidth.') +
-            w3_select('w3-center', '', '', 'adm.snd_rate', init_ifrate,
+            w3_select('id-snd-rate w3-center', '', '', 'adm.snd_rate', init_ifrate,
                admin.c_rates, 'airband_rx_rate_cb')
          ) +
          w3_div('ui-admin-control-field w3-restart',
@@ -580,12 +580,28 @@ function airband_adc_clock_status()
    w3_innerHTML('id-airband-adc-clock-status', s);
 }
 
+// 36 kHz is not an exact subdivision of either HF ADC clock, so HF cannot
+// deliver it at all and the server substitutes 24 kHz at startup
+// (init/audio_rate.cpp). Airband picks a clock that fits the rate instead, so
+// there all three are available.
+function snd_rate_status()
+{
+   w3_select_set_disabled('id-snd-rate', 2, !adm.airband, 'Not available in HF mode');
+
+   var desc = w3_el('id-snd-rate-desc');
+   if (!desc) return;
+   desc.innerHTML = (!adm.airband && +adm.snd_rate == 2)?
+      'Select the receiver sample-rate bandwidth.<br><b>36 kHz is not available in HF mode: the receiver runs at 24 kHz after the restart.</b>' :
+      'Select the receiver sample-rate bandwidth.';
+}
+
 function airband_rx_rate_cb(path, idx, first)
 {
    if (!first) {
       adm.snd_rate = +idx;
       admin_select_cb(path, idx, first);
    }
+   snd_rate_status();
    airband_adc_clock_status();
 }
 
@@ -647,6 +663,7 @@ function airband_switch_cb(path, idx, first)
    }
 	//console.log('### config_freq_offset '+ path +'='+ val +' cfg.freq_offset='+ cfg.freq_offset);
 	kiwi_set_freq_offset(cfg.freq_offset);
+   snd_rate_status();
    airband_adc_clock_status();
 }
 

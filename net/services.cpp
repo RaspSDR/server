@@ -907,7 +907,7 @@ static size_t WriteToBuffer(void *contents, size_t size, size_t nmemb, void *use
 // more is a transfer failure and the body is thrown away. Callers that want to
 // know what an error page says have to ask for the body to be kept, because
 // some APIs report "I could not do that" as an error status plus a body.
-static kstr_t* curl_get_common(const char* url, long timeout_s, int *status, long fail_on_error)
+static kstr_t* curl_get_common(const char* url, long timeout_s, int *status, long fail_on_error, long ipresolve)
 {
     CURL *curl;
     CURLcode res;
@@ -930,8 +930,8 @@ static kstr_t* curl_get_common(const char* url, long timeout_s, int *status, lon
 
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
 
-    // Enforce IPv4 usage
-    curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+    // Which address family to use is the caller's decision, see below
+    curl_easy_setopt(curl, CURLOPT_IPRESOLVE, ipresolve);
 
     // Set timeout to 5 seconds
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
@@ -957,7 +957,8 @@ static kstr_t* curl_get_common(const char* url, long timeout_s, int *status, lon
 
 kstr_t* curl_get(const char* url, long timeout_s, int *status)
 {
-    return curl_get_common(url, timeout_s, status, 1L);
+    // Enforce IPv4 usage
+    return curl_get_common(url, timeout_s, status, 1L, CURL_IPRESOLVE_V4);
 }
 
 // Like curl_get(), but an HTTP error status still returns the body it came with
@@ -965,7 +966,12 @@ kstr_t* curl_get(const char* url, long timeout_s, int *status)
 // transfer itself happened.
 kstr_t* curl_get_reply(const char* url, long timeout_s, int *status)
 {
-    return curl_get_common(url, timeout_s, status, 0L);
+    // Not IPv4 pinned. The rx-888.com API answers on both address families, and
+    // a network whose IPv4 route to it is broken but whose IPv6 works (seen on
+    // the ARM target: the v4 request timed out at 15 s while wget over IPv6 got
+    // {"isOpen":true} in a couple of seconds) has to be able to reach it,
+    // otherwise the admin panel can only ever report "I do not know".
+    return curl_get_common(url, timeout_s, status, 0L, CURL_IPRESOLVE_WHATEVER);
 }
 
 int curl_get_file(const char* url, const char* output_filename, long timeout_s)

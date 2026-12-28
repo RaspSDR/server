@@ -64,7 +64,7 @@ Treat ARM/Alpine behavior as authoritative.
   CTest by `tests/CMakeLists.txt`. They compile receiver or extension sources
   directly instead of linking `websdr.bin`, so they also run in an ARM build
   configured with `-DKIWI_TESTS=ON`. The browser-harness tests
-  (`native_mqtt`, `native_update`) need `NATIVE_HARNESS=ON`.
+  (`native_mqtt`, `native_update`, `native_upload`) need `NATIVE_HARNESS=ON`.
   `tests/native_browser_smoke.js` drives the native server through a real
   headless browser.
 - `tools/`: `tools/alpine-sysroot.sh` fetches the Alpine ARM root the target
@@ -234,6 +234,14 @@ The script uses all CPUs reported by `nproc`, starts `websdr.bin`, checks the
 the sound and waterfall WebSockets to reach the open state and verifies that
 received fake data advances the waterfall canvas.
 
+CTest also runs the harness cases that need a browser page rather than a
+receiver connection: `native_mqtt`, `native_update` and `native_upload`. The
+last one drives the admin AJAX upload endpoints (`/PIX` for the station photo,
+`/DX` for a DX list) through the real admin page, because the one-time authkey
+they require only exists once a browser has authenticated as admin. It pins the
+accepted upload and the rejections (wrong file type, body that is not
+multipart, already-used authkey) and restores the configuration it touches.
+
 The default test port is 8073. Override it when necessary:
 
 ```sh
@@ -276,7 +284,7 @@ file build/websdr.bin
 
 The `file` output should identify a 32-bit ARM EABI5 executable with the musl
 ARM hard-float interpreter. With `-DKIWI_TESTS=ON`, also run the unit tests
-under ARM/musl; the `-E` filter drops the two tests that need the native
+under ARM/musl; the `-E` filter drops the tests that need the native
 harness:
 
 ```sh

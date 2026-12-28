@@ -3,6 +3,7 @@ app/a.out
 build
 build-native
 build-arm
+build-arm-dbg
 build-harness
 debug
 node_modules

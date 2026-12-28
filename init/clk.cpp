@@ -124,6 +124,9 @@ bool airband_clock_migrate_offset(double current_offset_kHz, u4_t target_adc_hz,
 
 #ifdef NATIVE_HARNESS
 static void airband_clock_self_test() {
+    // NB: assert() is only active when the build defines DEBUG (see TODO-warnings.md),
+    // so keep the body in the same conditional to make that explicit.
+#ifdef DEBUG
     assert(airband_clock_effective_profile(AIRBAND_ADC_CLOCK_98_304, 0) ==
         AIRBAND_ADC_CLOCK_98_304);
     assert(airband_clock_effective_profile(AIRBAND_ADC_CLOCK_98_304, 1) ==
@@ -142,6 +145,7 @@ static void airband_clock_self_test() {
     assert(airband_clock_migrate_offset(110600.5, 98304000, &migrated));
     assert(migrated == 98312.5);
     assert(!airband_clock_migrate_offset(116000.0, 98304000, &migrated));
+#endif
 }
 #endif
 

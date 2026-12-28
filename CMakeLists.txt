@@ -49,11 +49,16 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
 endif()
 
 set(CMAKE_CXX_FLAGS "-Wall ${KIWI_SINGLE_PRECISION} -ffast-math -pthread")
-set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
+# The project assert()/assert_*/D_PRF/D_STMT macros (support/kiwi_assert.h) and
+# the code guarded by DEBUG only exist when DEBUG is defined. A Debug build is
+# therefore the checked build: it is what the native harness and its unit tests
+# are built with, including in CI. Release, which is what gets deployed, keeps
+# them out.
+set(CMAKE_CXX_FLAGS_DEBUG "-DDEBUG -g -O0")
 set(CMAKE_CXX_FLAGS_RELEASE "-g -O3")
 
 set(CMAKE_C_FLAGS "-Wall ${KIWI_SINGLE_PRECISION} -ffast-math")
-set(CMAKE_C_FLAGS_DEBUG "-g -O0")
+set(CMAKE_C_FLAGS_DEBUG "-DDEBUG -g -O0")
 set(CMAKE_C_FLAGS_RELEASE "-g -O3")
 
 set(PLATFORM_INC "${UPSTREAM_DIR}/zynq")

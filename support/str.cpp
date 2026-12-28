@@ -338,10 +338,13 @@ void kiwi_get_chars(char* field, char* value, size_t size) {
 }
 
 void kiwi_set_chars(char* field, const char* value, const char fill, size_t size) {
-    int slen = strlen(value);
+    // NB: field is exactly size bytes. The check below could only report an
+    // overlong value, it could not stop the memcpy() from writing past field,
+    // so the value is truncated to the field size instead.
+    size_t slen = MIN(strlen(value), size);
     kdebug(slen <= size);
     memset(field, (int)fill, size);
-    memcpy(field, value, strlen(value));
+    memcpy(field, value, slen);
 }
 
 // Version of strsep() that handles delimiters embedded inside double-quotes.
@@ -1141,7 +1144,7 @@ u2_t str_hash_lookup(str_hash_t* hashp, char* str, bool debug) {
     // The max_hash_len from rx_common_cmd() can be larger than commands from routines
     // that call it. So have to check for strlen(str) >= hashp->max_hash_len here to avoid
     // buffer read overruns which will be picked up by ASAN.
-    if (strlen(str) >= hashp->max_hash_len) {
+    if (strlen(str) >= (size_t) hashp->max_hash_len) {
         for (int i = 0; i < hashp->hash_len; i++) {
             int cidx = hashp->max_hash_len - 1 - i;
             u1_t c = str[cidx];

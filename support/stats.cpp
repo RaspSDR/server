@@ -87,7 +87,10 @@ static void webserver_collect_print_stats(int print) {
                 diff = now - c->last_tune_time;
                 // cprintf(c, "diff=%d now=%d last=%d TO_SECS=%d\n", diff, now, c->last_tune_time,
                 //     MINUTES_TO_SEC(inactivity_timeout_mins));
-                if (diff > MINUTES_TO_SEC(inactivity_timeout_mins)) {
+                // NB: MINUTES_TO_SEC() is int arithmetic; an inactivity timeout
+                // configured negative stays "never expires" rather than turning the
+                // u4_t diff into a comparison against a promoted huge value
+                if (diff > (u4_t) MINUTES_TO_SEC(inactivity_timeout_mins)) {
                     cprintf(c, "TLIMIT-INACTIVE for %s\n", c->remote_ip);
                     send_msg(c, false, "MSG inactivity_timeout=%d", inactivity_timeout_mins);
                     c->inactivity_timeout = true;

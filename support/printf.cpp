@@ -561,7 +561,9 @@ int esnprintf(char* str, size_t slen, const char* fmt, ...) {
 
     // Passed sizeof str[slen] is meant to be far larger than current strlen(str)
     // so there is room to return the larger encoded result.
-    check(slen2 <= slen);
+    // NB: strcpy() below writes slen2 + 1 bytes into the slen-byte buffer, so
+    // the encoded result has to leave room for the terminating NUL
+    check((size_t) slen2 < slen);
     strcpy(str, str2);
     kiwi_ifree(str2, "esnprintf");
 

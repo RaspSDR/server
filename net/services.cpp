@@ -903,7 +903,11 @@ static size_t WriteToBuffer(void *contents, size_t size, size_t nmemb, void *use
     return totalSize;
 }
 
-kstr_t* curl_get(const char* url, long timeout_s, int *status)
+// fail_on_error is CURLOPT_FAILONERROR: when set, an HTTP status of 400 or
+// more is a transfer failure and the body is thrown away. Callers that want to
+// know what an error page says have to ask for the body to be kept, because
+// some APIs report "I could not do that" as an error status plus a body.
+static kstr_t* curl_get_common(const char* url, long timeout_s, int *status, long fail_on_error)
 {
     CURL *curl;
     CURLcode res;
@@ -919,7 +923,7 @@ kstr_t* curl_get(const char* url, long timeout_s, int *status)
 
     // Set the URL for the operation
     curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(curl, CURLOPT_FAILONERROR, fail_on_error);
 
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteToBuffer);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ret);
@@ -949,6 +953,19 @@ kstr_t* curl_get(const char* url, long timeout_s, int *status)
 
     *status = rc;
     return ret;
+}
+
+kstr_t* curl_get(const char* url, long timeout_s, int *status)
+{
+    return curl_get_common(url, timeout_s, status, 1L);
+}
+
+// Like curl_get(), but an HTTP error status still returns the body it came with
+// so the caller can decide what it means. *status only reports whether the
+// transfer itself happened.
+kstr_t* curl_get_reply(const char* url, long timeout_s, int *status)
+{
+    return curl_get_common(url, timeout_s, status, 0L);
 }
 
 int curl_get_file(const char* url, const char* output_filename, long timeout_s)

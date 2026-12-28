@@ -48,7 +48,25 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     set(KIWI_NEON_QUAD -mvectorize-with-neon-quad)
 endif()
 
-set(CMAKE_CXX_FLAGS "-Wall ${KIWI_SINGLE_PRECISION} -ffast-math -pthread")
+# Warning policy: -Wall for the whole tree, -Werror for the code we own.
+# Vendored sources are downgraded to warnings again (KIWI_VENDORED_SRCS below,
+# plus the HFDL and acarsdec targets), so a new warning in first-party code
+# stops the build instead of being lost in the log.
+# KIWI_DEFERRED_WARNINGS lists the diagnostics that are still open in
+# first-party code. Every entry names an item in TODO-warnings.md and has to be
+# removed when that item is done; -Wno-error=<group> is used rather than
+# -Wno-<group> so the diagnostics stay visible in the build log.
+# -Werror can be turned off for a one-off build with -DKIWI_WERROR=OFF.
+option(KIWI_WERROR "Stop the build on warnings in first-party code" ON)
+set(KIWI_DEFERRED_WARNINGS "-Wno-error=sign-compare")
+
+if(KIWI_WERROR)
+    set(KIWI_WARNING_FLAGS "-Wall -Werror ${KIWI_DEFERRED_WARNINGS}")
+else()
+    set(KIWI_WARNING_FLAGS "-Wall")
+endif()
+
+set(CMAKE_CXX_FLAGS "${KIWI_WARNING_FLAGS} ${KIWI_SINGLE_PRECISION} -ffast-math -pthread")
 # The project assert()/assert_*/D_PRF/D_STMT macros (support/kiwi_assert.h) and
 # the code guarded by DEBUG only exist when DEBUG is defined. A Debug build is
 # therefore the checked build: it is what the native harness and its unit tests
@@ -57,7 +75,7 @@ set(CMAKE_CXX_FLAGS "-Wall ${KIWI_SINGLE_PRECISION} -ffast-math -pthread")
 set(CMAKE_CXX_FLAGS_DEBUG "-DDEBUG -g -O0")
 set(CMAKE_CXX_FLAGS_RELEASE "-g -O3")
 
-set(CMAKE_C_FLAGS "-Wall ${KIWI_SINGLE_PRECISION} -ffast-math")
+set(CMAKE_C_FLAGS "${KIWI_WARNING_FLAGS} ${KIWI_SINGLE_PRECISION} -ffast-math")
 set(CMAKE_C_FLAGS_DEBUG "-DDEBUG -g -O0")
 set(CMAKE_C_FLAGS_RELEASE "-g -O3")
 
@@ -132,10 +150,30 @@ if(CCACHE_FOUND)
     set_property(GLOBAL PROPERTY RULE_LAUNCH_COMPILE ccache)
 endif(CCACHE_FOUND)
 
+# Code we don't own: keep its diagnostics from failing the build. Do not add
+# first-party directories here; the bundled libraries that are ours to fix are
+# recorded as a layout item in TODO-warnings.md.
+file(GLOB_RECURSE KIWI_VENDORED_SRCS
+    "${UPSTREAM_DIR}/pkgs/*.c"
+    "${UPSTREAM_DIR}/pkgs/*.cc"
+    "${UPSTREAM_DIR}/pkgs/*.cpp"
+)
+set_source_files_properties(${KIWI_VENDORED_SRCS} PROPERTIES COMPILE_OPTIONS "-Wno-error")
+
 if(ENABLE_HDFL)
     ## HFDL external depedency
 
+    # The dumphfdl submodule and the liquid-dsp headers it compiles against are
+    # not ours to fix: keep their diagnostics from tripping the -Werror gate.
+    set(KIWI_SAVE_C_FLAGS "${CMAKE_C_FLAGS}")
+    set(KIWI_SAVE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wno-error")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-error")
+
     add_subdirectory(${UPSTREAM_DIR}/externals/dumphfdl)
+
+    set(CMAKE_C_FLAGS "${KIWI_SAVE_C_FLAGS}")
+    set(CMAKE_CXX_FLAGS "${KIWI_SAVE_CXX_FLAGS}")
 endif(ENABLE_HDFL)
 
 if(ENABLE_ACARS)
@@ -153,6 +191,8 @@ if(ENABLE_ACARS)
     )
     set_target_properties(acarsdec PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
     target_compile_definitions(acarsdec PRIVATE _DEFAULT_SOURCE _FILE_OFFSET_BITS=64)
+    # acarsdec is a submodule: same reason as dumphfdl above
+    target_compile_options(acarsdec PRIVATE -Wno-error)
     target_include_directories(acarsdec PRIVATE ${ACARSDEC_DIR})
     target_link_libraries(acarsdec PRIVATE m pthread)
     set_target_properties(acarsdec PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})

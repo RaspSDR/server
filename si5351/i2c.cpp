@@ -127,11 +127,19 @@ int32_t I2C::write_bulk(uint8_t register_address, uint8_t* data, uint8_t count) 
         return -EBADF;
     }
 
-    uint8_t buff[count + 1];
+    // NB: fixed-size buffer rather than a count-sized VLA so the stack usage is
+    // bounded and the code is standard C++. The Si5351 driver only ever writes
+    // the 8-byte multisynth/clock parameter blocks, so this limit is generous.
+    const int I2C_MAX_BULK = 32;
+    if (count > I2C_MAX_BULK) {
+        return -EINVAL;
+    }
+
+    uint8_t buff[I2C_MAX_BULK + 1];
     buff[0] = register_address;
     memcpy(buff + 1, data, count);
 
-    int result = write(_fd, buff, sizeof(buff));
+    int result = write(_fd, buff, count + 1);
     if (result < 0) {
         return (-errno);
     }

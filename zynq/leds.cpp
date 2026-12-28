@@ -66,8 +66,6 @@ Boston, MA  02110-1301, USA.
 static int led_delay_off;
 
 static void led_set_one(int led, int v) {
-    bool full_on = (led_delay_off == 0);
-
     fpga_set_led(v);
 }
 

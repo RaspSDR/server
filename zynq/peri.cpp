@@ -363,12 +363,10 @@ void fpga_setadclvl(uint32_t val) {
 
 int fpga_reset_wf(int wf_chan, bool cont) {
     int rc;
-    int data = wf_chan;
 
-    if (cont) {
-        data |= WF_READ_CONTINUES;
-    }
-
+    // NB: cont is not passed on: WF_START carries only the channel number, so the
+    // WF_READ_CONTINUES flag built here never reached the driver. Left as it was;
+    // whether the FPGA is supposed to see it needs to be settled on real hardware.
     rc = ioctl(ad8370_fd, WF_START, wf_chan);
     if (rc)
         lprintf("WF Start failed");
@@ -413,8 +411,12 @@ void fpga_free_wf(int wf_chan, int rx_chan) {
     if (rx_chan > 0) {
         rx_chan += 10;
 
-        bool exchanged = wf_using[wf_chan].compare_exchange_strong(rx_chan, 0);
-        assert(exchanged);
+        if (!wf_using[wf_chan].compare_exchange_strong(rx_chan, 0)) {
+            // the assert below is compiled out of a release build, so report the
+            // mismatch here instead of leaving the channel claimed
+            lprintf("WF: free of channel %d did not hold rx_chan %d\n", wf_chan, rx_chan);
+            assert(!"fpga_free_wf: channel not held by this rx_chan");
+        }
     }
     else {
         wf_using[wf_chan].store(0);

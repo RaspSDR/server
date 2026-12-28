@@ -62,7 +62,9 @@ function ext_send(msg, ws)
 	   ws.send(msg);
 		return 0;
 	} catch(ex) {
-		console.log("CATCH ext_send('"+s+"') ex="+ex);
+		// NB: the parameter is msg; using the unrelated s of ext_send_cfg() below
+		// turned the error handler itself into a ReferenceError
+		console.log("CATCH ext_send('"+msg+"') ex="+ex);
 		kiwi_trace();
 	}
 }

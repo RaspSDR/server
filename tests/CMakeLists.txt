@@ -245,7 +245,7 @@ if(NODE_COMMAND)
     foreach(js_test test_ctc test_acars_parser test_extension_frequency_offsets
                       test_ft8_fst4w_test test_update_channel_check
                       test_port_check_status test_auto_nat_status
-                      test_duc_status)
+                      test_duc_status test_gps_iq_clock)
         add_test(
             NAME js_${js_test}
             COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/${js_test}.js

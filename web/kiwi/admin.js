@@ -2419,7 +2419,8 @@ function gps_html()
 {
    var solution =
       w3_div('id-gps-summary',
-         w3_table('id-gps-info w3-table-6-8')
+         w3_table('id-gps-info w3-table-6-8'),
+         w3_div('id-gps-iq w3-padding-TB-7')
       );
 
    var channels =
@@ -2688,6 +2689,26 @@ function gps_update_admin_cb()
 			)
 		);
 	w3_el("id-gps-info").innerHTML = s;
+
+	// Whether the samples themselves are on the GPS grid. The ADC clock badge
+	// above says the clock is GPS corrected, which is not the same thing: with a
+	// corrected clock and no sample clock anchor the IQ still carries no usable
+	// timestamp. Same strings the server publishes on /status.
+	w3_el("id-gps-iq").innerHTML = gps_iq_clock_html();
+}
+
+function gps_iq_clock_html()
+{
+	var s = '';
+	for (var i = 0; i < 2; i++) {
+		var label = i ? 'GPS second' : 'IQ sample clock';
+		var value = i ? gps.sample_clock_gps : gps.sample_clock;
+
+		s += (i ? '&nbsp; &nbsp; ' : '') + w3_span('w3-text-gray', label) + ':';
+		s += (value === undefined || value === null) ? ' unknown' :
+			' ' + w3_span('w3-round-xlarge w3-padding-LR-6 '+ ('locked' == value ? 'w3-green' : 'w3-red'), value);
+	}
+	return s;
 }
 
 function gps_update_azel()

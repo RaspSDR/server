@@ -2382,6 +2382,13 @@ function fetchJson(url) {
             () => document.querySelectorAll('.ui-admin-gps .id-gps-info tr').length > 1,
             null, { timeout: 10000 }
         );
+        // The IQ sample clock line comes from the same JSON. The fake receiver
+        // has no sample clock anchor, so it has to say so in the server's own
+        // words rather than leave the line blank.
+        await adminPage.waitForFunction(
+            () => document.querySelector('.ui-admin-gps .id-gps-iq')?.textContent?.includes('IQ sample clock'),
+            null, { timeout: 10000 }
+        );
         const adminGPS = await adminPage.evaluate(() => {
             const page = document.querySelector('.ui-admin-gps');
             return {
@@ -2390,6 +2397,7 @@ function fetchJson(url) {
                     heading => heading.textContent),
                 infoTable: !!page.querySelector('.id-gps-info'),
                 infoRows: page.querySelectorAll('.id-gps-info tr').length,
+                iqClock: page.querySelector('.id-gps-iq')?.textContent?.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ')?.trim(),
                 channelTable: !!page.querySelector('.id-gps-ch'),
                 skyCanvas: !!page.querySelector('#id-gps-azel-canvas')
             };
@@ -3185,7 +3193,9 @@ function fetchJson(url) {
             !adminGPS.infoTable ||
             adminGPS.infoRows < 2 ||
             !adminGPS.channelTable ||
-            !adminGPS.skyCanvas)
+            !adminGPS.skyCanvas ||
+            adminGPS.iqClock !== 'IQ sample clock: no sample anchor in this bitstream or driver ' +
+                'GPS second: no sample anchor in this bitstream or driver')
             throw new Error(`invalid modern admin GPS page: ${JSON.stringify(adminGPS)}`);
         if (adminLog.heading !== 'Server log' ||
             adminLog.sections.join(',') !== 'Log controls,Recent activity' ||

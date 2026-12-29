@@ -39,6 +39,7 @@ Boston, MA  02110-1301, USA.
 #include "duc.h"
 #include "cfg.h"
 #include "clk.h"
+#include "sample_clock.h"
 #include "dx.h"
 #include "wspr.h"
 #include "FT8.h"
@@ -1087,8 +1088,14 @@ void c2s_admin(void* param) {
                     sb = kstr_cat(sb, ",\"lat\":0");
                 }
 
-                sb = kstr_asprintf(sb, ",\"acq\":%d,\"track\":%d,\"good\":%d,\"fixes\":%d,\"fixes_min\":%d,\"adc_clk\":%.6f,\"adc_corr\":%d,\"is_corr\":%d}",
-                                   gps.acquiring ? 1 : 0, gps.tracking, gps.good, gps.fixes, gps.fixes_min, adc_clock_system() / 1e6, clk.adc_gps_clk_corrections, clk.is_corr ? 1 : 0);
+                // The ADC clock being GPS corrected is not the same thing as the
+                // samples being on the GPS grid, so the page is told both halves
+                // of the sample clock state as well. Same strings as /status, so
+                // the answer cannot differ between the two places.
+                sb = kstr_asprintf(sb, ",\"acq\":%d,\"track\":%d,\"good\":%d,\"fixes\":%d,\"fixes_min\":%d,\"adc_clk\":%.6f,\"adc_corr\":%d,\"is_corr\":%d"
+                                       ",\"sample_clock\":\"%s\",\"sample_clock_gps\":\"%s\"}",
+                                   gps.acquiring ? 1 : 0, gps.tracking, gps.good, gps.fixes, gps.fixes_min, adc_clock_system() / 1e6, clk.adc_gps_clk_corrections, clk.is_corr ? 1 : 0,
+                                   sample_clock_reason_name(sample_clock_state()), sample_clock_reason_name(sample_clock_pps_state()));
 
                 send_msg_encoded(conn, "MSG", "gps_update_cb", "%s", kstr_sp(sb));
                 kstr_free(sb);

@@ -29,6 +29,7 @@ Boston, MA  02110-1301, USA.
 #include "debug.h"
 #include "data_pump.h"
 #include "peri.h"
+#include "sample_clock.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -55,6 +56,28 @@ static u2_t snd_seq;
 
 s4_t snd_data[MAX_RX_CHANS * 2 * MAX_NRX_SAMPS];
 
+// The sample clock state the last poll reported, so a change is logged once
+// instead of twenty times a second. init/sample_clock.cpp owns the model and
+// reads the FPGA counters it is built from.
+static sample_clock_reason_t sample_clock_reported;
+static sample_clock_reason_t sample_clock_pps_reported;
+
+static void sample_clock_log_state() {
+    sample_clock_reason_t reason = sample_clock_state(), pps = sample_clock_pps_state();
+
+    if (reason != sample_clock_reported) {
+        lprintf("sample clock: %s\n", sample_clock_reason_name(reason));
+        sample_clock_reported = reason;
+    }
+
+    // Whether a GPS second can be attached to the ticks at all: the interval the
+    // PPS counter measured has to be tied to the anchor that edge produced.
+    if (pps != sample_clock_pps_reported) {
+        lprintf("sample clock: GPS seconds: %s\n", sample_clock_reason_name(pps));
+        sample_clock_pps_reported = pps;
+    }
+}
+
 static void snd_service() {
     u4_t diff;
 
@@ -67,6 +90,13 @@ static void snd_service() {
         }
 
         fpga_read_rx(snd_data, sizeof(s4_t) * 2 * rx_chans * nrx_samps);
+
+        // Place the block just read on the sample clock. Zero says it cannot be
+        // placed, and the receiver says so in the IQ header instead of inventing
+        // a second for it.
+        u64_t block_tick = sample_clock_block_tick(nrx_samps);
+
+        sample_clock_log_state();
 
         for (int i = 0; i < nrx_samps; i++) {
             s4_t* data = &snd_data[i * 2 * rx_chans];
@@ -90,7 +120,7 @@ static void snd_service() {
             if (rx_channels[ch].data_enabled) {
                 rx_dpump_t* rx = &rx_dpump[ch];
 
-                rx->ticks[rx->wr_pos] = 0;
+                rx->ticks[rx->wr_pos] = block_tick;
 
 #ifdef SND_SEQ_CHECK
                 rx->in_seq[rx->wr_pos] = snd_seq;
@@ -215,5 +245,12 @@ void data_pump_start_stop() {
 void data_pump_init() {
     // printf("data pump: rescale=%.6g\n", rescale);
     fpga_start_rx();
+
+    // A frame is one sample per channel, i.e. 2 * rx_chans DMA words, and the
+    // channels are decimated by rx_decim ADC clocks between frames.
+    sample_clock_setup(rx_decim, 2 * rx_chans, fpga_rx_lag_limit());
+    sample_clock_reported = sample_clock_state();
+    sample_clock_pps_reported = sample_clock_pps_state();
+
     CreateTaskF(data_pump, 0, DATAPUMP_PRIORITY, 0);
 }

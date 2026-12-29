@@ -5,6 +5,7 @@
 #include "peri.h"
 #include "gps_.h"
 #include "clk.h"
+#include "sample_clock.h"
 
 #include <gps.h>
 #include <math.h>
@@ -148,12 +149,16 @@ static void pps_task(void* param) {
     clock_reset_correction();
 
     for (;;) {
-        // fetch pps data
-        u64_t ticks;
-        ticks = fpga_read_pps();
+        // The ADC clocks the PPS counter measured across the last interval, and
+        // the RX sample clock tick of the edge that ended it. Both come from one
+        // read so that clk.gps_secs, clk.pps_ticks and clk.ticks describe the
+        // same edge: an IQ block is timestamped from the second and the tick
+        // together, and a mismatch of one second between them is not a small
+        // error.
+        u64_t ticks, edge_tick;
 
-        if (ticks && t_rx)
-            clock_correction(t_rx, ticks);
+        if (sample_clock_pps_read(&ticks, &edge_tick) && t_rx)
+            clock_correction(t_rx, ticks, edge_tick);
 
         TaskSleepSec(1);
     }

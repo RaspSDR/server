@@ -94,7 +94,16 @@ typedef struct {
     uint32_t gpsdo_ext_clk; // ext clock output
     uint32_t clock_ref;     // reference clock freq
     int manual_adj;
-    u64_t ticks; // ticks value captured at the corresponding gps_secs
+    // The sample clock tick at the PPS edge that gps_secs names, in the same
+    // base the receiver data pump stamps its IQ blocks in. Set with gps_secs by
+    // clock_correction() so the two always name the same edge. Zero when the
+    // sample clock could not say which edge that interval belongs to, which is
+    // what marks every block measured against it as unstamped.
+    u64_t ticks;
+
+    // What the FPGA's PPS counter measured across the interval the last GPS
+    // solution was taken over, i.e. one raw sample of the ADC clock rate.
+    u64_t pps_ticks;
     int airband_profile_requested;
     int airband_profile_effective;
     bool airband_profile_forced;
@@ -112,5 +121,8 @@ double adc_clock_system();
 void clock_manual_adj(int manual_adj);
 void clock_init();
 void clock_conn_init(conn_t* conn);
-void clock_correction(double t_rx, u64_t ticks);
+// t_rx is the GPS second of the PPS edge the interval `pps_clocks` was measured
+// across, and `edge_tick` the RX sample clock at that same edge (0 when the
+// sample clock cannot name it, which leaves the IQ stream unstamped).
+void clock_correction(double t_rx, u64_t pps_clocks, u64_t edge_tick);
 void tod_correction(u4_t week, int sat);

@@ -261,10 +261,15 @@ void clock_manual_adj(int manual_adj) {
 
 // Compute corrected ADC clock based on GPS time.
 // Called on each GPS solution.
-void clock_correction(double t_rx, u64_t ticks) {
+void clock_correction(double t_rx, u64_t ticks, u64_t edge_tick) {
     // record stats
     clk.gps_secs = t_rx;
-    clk.ticks = ticks;
+    clk.pps_ticks = ticks;
+
+    // The IQ stream turns this second into a timestamp by measuring back from
+    // this tick, so all three have to come from the same PPS edge: they are read
+    // together in gps.cpp's pps_task() for that reason.
+    clk.ticks = edge_tick;
 
     bool initial_temp_correction = (clk.adc_clk_corrections <= 5);
 

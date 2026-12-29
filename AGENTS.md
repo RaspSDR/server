@@ -397,10 +397,13 @@ and hardware errors remain visible:
 ssh -t root@web-888.local 'cd /root && ./websdr.bin'
 ```
 
-To stop it from another SSH session, use a pattern that does not match the SSH
-command itself, e.g. `pkill -f '[w]ebsdr.bin'`; plain `pkill -f websdr.bin`
-matches the remote shell's own command line and kills the rest of that command,
-leaving the restore half-done.
+To stop it from another SSH session, use `pkill -x websdr.bin`, and keep that in
+its own `ssh` invocation. `pkill -f` matches the remote shell's command line:
+plain `pkill -f websdr.bin` matches it, and so does the bracketed
+`pkill -f '[w]ebsdr.bin'` as soon as another argument in the same command names
+the file (`rm -f /root/websdr.bin`). The shell kills itself there and the rest of
+the restore -- remove the test binary, start `sdrd` -- never runs, leaving the
+service down.
 
 Confirm FPGA and peripheral initialization, the expected receiver/waterfall
 channel counts, and the HTTP listener. From another terminal, verify `/status`

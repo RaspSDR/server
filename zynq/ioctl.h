@@ -40,6 +40,15 @@ struct rx_read_op {
 // get FPGA Signature
 #define GET_SIGNATURE _IOR('Z', 9, __u32)
 
+// The signature byte [23:16] says which status layout the loaded bitstream
+// implements: 0x55 ends the status block at the interrupt word, 0x56 appends the
+// RX sample clock anchor words read by RX_GET_STAMP. The anchor is part of the HF
+// bitstream only -- the 13 channel VHF build has no room for it -- so a reader
+// may not assume those words are there. [11:8] and [7:0] stay the waterfall and
+// RX channel counts, which the driver sizes its channel arrays from.
+#define RX_SIGNATURE_LAYOUT(sig) (((sig) >> 16) & 0xff)
+#define RX_SIGNATURE_LAYOUT_ANCHOR 0x56
+
 // _u32 low-bit is the channel, high bits are flag
 #define WF_READ_CONTINUES 0x00010000
 

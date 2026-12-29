@@ -95,8 +95,14 @@ void fpga_start_pps()
 {
 }
 
-// The fake receiver has no PPS input and no FPGA counters, so the IQ stream
-// stays unstamped here exactly as it was before the sample clock existed.
+// The fake receiver has no status block, so there is no anchor to ask for: say so
+// rather than let the data pump poll for one. The IQ stream stays unstamped here
+// exactly as it was before the sample clock existed.
+bool fpga_sample_stamp_available()
+{
+    return false;
+}
+
 bool fpga_sample_stamp(sample_stamp_t* stamp)
 {
     (void) stamp;

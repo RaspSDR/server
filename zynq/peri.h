@@ -47,10 +47,17 @@ extern void fpga_rxfreq(int rx_chan, uint64_t freq);
 extern void fpga_start_pps();
 extern uint64_t fpga_read_pps();
 
+// Whether the loaded bitstream and the running driver implement the RX sample
+// clock anchor at all. It is in the HF bitstream only, so a VHF receiver can
+// never stamp an IQ block; an older kernel driver answers for a bitstream that
+// can. A caller that only wants timestamps can stop asking here instead of
+// polling an interface that does not exist.
+extern bool fpga_sample_stamp_available();
+
 // The sample clock anchor the FPGA latched at the last PPS edge, together with
 // the driver's position in the RX stream. FALSE when there is nothing to report:
-// an older driver, an RX chain that has not been started, or a read that came
-// back with an error.
+// no anchor in this bitstream or driver, an RX chain that has not been started,
+// or a read that came back with an error.
 extern bool fpga_sample_stamp(sample_stamp_t* stamp);
 
 // How far ahead of the reader the RX DMA may run before samples start being

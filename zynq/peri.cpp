@@ -130,6 +130,15 @@ void peri_init() {
     wf_channels = (fpga_signature() >> 8) & 0x0f;
     sem_init(&wf_sem, 0, wf_channels);
 
+    // Say which status layout the bitstream just loaded has. The anchor words are
+    // in the HF build only, so on a VHF receiver the sample clock will report the
+    // anchor absent forever rather than waiting for a GPS antenna. Whether the
+    // driver can hand them over is settled by the first read.
+    uint32_t sig = fpga_signature();
+    lprintf("FPGA: signature 0x%08x, status layout 0x%02x, RX sample clock anchor words %s\n",
+        sig, RX_SIGNATURE_LAYOUT(sig),
+        RX_SIGNATURE_LAYOUT(sig) >= RX_SIGNATURE_LAYOUT_ANCHOR ? "present" : "absent");
+
     init = TRUE;
 }
 
@@ -280,14 +289,34 @@ void fpga_start_pps() {
         sys_panic("Start PPS failed");
 }
 
+// Cached answer to "does this bitstream/driver pair have the anchor": the data
+// pump asks once per DMA block, and reading the signature is not something to do
+// twenty times a second. -1 until the signature has been read.
+static int stamp_available = -1;
+
+bool fpga_sample_stamp_available() {
+    if (stamp_available < 0)
+        stamp_available = RX_SIGNATURE_LAYOUT(fpga_signature()) >= RX_SIGNATURE_LAYOUT_ANCHOR;
+
+    return stamp_available != 0;
+}
+
 bool fpga_sample_stamp(sample_stamp_t* stamp) {
     struct rx_stamp_op op;
 
-    // The driver answers -ENOTTY for a bitstream or kernel that has no anchor,
-    // and -EPERM before the RX chain has been started. Neither is worth a
-    // message: the caller reports the state of the sample clock instead.
-    if (ioctl(ad8370_fd, RX_GET_STAMP, &op))
+    if (!fpga_sample_stamp_available())
         return false;
+
+    // -EPERM before the RX chain has been started is worth nothing but a false
+    // return: the caller reports the state of the sample clock instead.
+    if (ioctl(ad8370_fd, RX_GET_STAMP, &op)) {
+        // -ENOTTY is a driver saying it has no such interface, which stays true
+        // until the driver changes; anything else may succeed on the next poll
+        if (errno == ENOTTY)
+            stamp_available = 0;
+
+        return false;
+    }
 
     stamp->unstable = op.unstable != 0;
     stamp->seq = op.seq;

@@ -7,6 +7,14 @@
  the word. It pins what used to go wrong: an antenna selection cleared bit 6,
  so every antenna switch turned "Enable ADC dithering" off, and a mask that
  covered the function bits would let an antenna selection disturb them again.
+
+ It also pins which bitstreams peri.cpp is willing to ask for the RX sample clock
+ anchor. That is in the HF bitstream only, so a VHF receiver must never read
+ status words its bitstream does not implement (they return stale values, not
+ zeros), and an old kernel driver must not be polled for an interface it has
+ never heard of. peri.cpp settles that once per process from the loaded
+ bitstream's signature, so tests/CMakeLists.txt compiles this file twice, once
+ for each signature, and the expectations below follow from PERI_SIGNATURE.
 */
 
 #include "types.h"
@@ -28,7 +36,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <errno.h>
 #include <sys/ioctl.h>
+
+// the bitstream this run stands for: 0xAA55020D is the 13 channel VHF build,
+// 0xAA56020C the 12 channel HF build with the anchor words appended
+#ifndef PERI_SIGNATURE
+#define PERI_SIGNATURE 0xAA55020D
+#endif
 
 // normally supplied by the server: peri.cpp only reads these
 kiwi_t kiwi;
@@ -93,6 +108,11 @@ static u4_t gpio_reg;
 static int get_count, set_count;   // attempts, including ones the fake made fail
 static bool fail_get, fail_set;
 
+// the status block peri.cpp reads its channel counts and status layout from, and
+// the anchor read: what it answered, and how often it was asked at all
+static u4_t sig_reg = PERI_SIGNATURE;
+static int sig_count, stamp_count, stamp_errno;
+
 // musl declares the ioctl request as int, glibc as unsigned long. The fake
 // replaces the real function at link time, so it has to match whichever libc
 // this test is being compiled against.
@@ -128,6 +148,32 @@ extern "C" int ioctl(int fd, IOCTL_REQUEST_T request, ...) {
             return -1;
         }
         gpio_reg = (u4_t) va_arg(ap, unsigned);
+        va_end(ap);
+        return 0;
+    }
+
+    if ((unsigned long) request == GET_SIGNATURE) {
+        sig_count++;
+        u4_t* arg = (u4_t*) va_arg(ap, void*);
+        *arg = sig_reg;
+        va_end(ap);
+        return 0;
+    }
+
+    if ((unsigned long) request == RX_GET_STAMP) {
+        stamp_count++;
+        if (stamp_errno) {
+            errno = stamp_errno;
+            va_end(ap);
+            return -1;
+        }
+        rx_stamp_op* op = (rx_stamp_op*) va_arg(ap, void*);
+        memset(op, 0, sizeof(*op));
+        op->seq = 7;
+        op->lat_frames = 3;
+        op->lat_tick = 0x1234;
+        op->live_words = 240;
+        op->read_words = 216;
         va_end(ap);
         return 0;
     }
@@ -214,6 +260,57 @@ int main() {
     REQUIRE((set_count) == (1));
     REQUIRE((gpio_reg) == (GPIO_DITHER | GPIO_ANTENNA0));
 
-    printf("peri_gpio: OK\n");
+    // ---- the RX sample clock anchor is a HF-bitstream feature ----
+    //
+    // The status layout byte says whether the words RX_GET_STAMP reads exist.
+    // The waterfall and RX channel bytes are what main.cpp and the kernel driver
+    // size their channel arrays with, so they must stay where they are.
+    const u4_t rx_ch = PERI_SIGNATURE & 0xff;
+    const bool expect_anchor = (rx_ch == 12);
+
+    REQUIRE((rx_ch == 12u) || (rx_ch == 13u));
+    REQUIRE((((PERI_SIGNATURE >> 8) & 0x0f)) == (2u));
+    REQUIRE((RX_SIGNATURE_LAYOUT(0xAA56020C)) == (0x56u));
+    REQUIRE((RX_SIGNATURE_LAYOUT(0xAA55020D)) == (0x55u));
+    REQUIRE((RX_SIGNATURE_LAYOUT(0xAA56020C) >= RX_SIGNATURE_LAYOUT_ANCHOR));
+    REQUIRE(!(RX_SIGNATURE_LAYOUT(0xAA55020D) >= RX_SIGNATURE_LAYOUT_ANCHOR));
+
+    // asked twice, the signature is read once: the data pump asks once per DMA
+    // block, and an answer that cannot change must not cost a syscall each time
+    REQUIRE((fpga_sample_stamp_available()) == (expect_anchor));
+    REQUIRE((sig_count) == (1));
+    REQUIRE((fpga_sample_stamp_available()) == (expect_anchor));
+    REQUIRE((sig_count) == (1));
+
+    sample_stamp_t st;
+    if (expect_anchor) {
+        REQUIRE((fpga_sample_stamp(&st)));
+        REQUIRE((stamp_count) == (1));
+        REQUIRE((st.seq) == (7u));
+        REQUIRE((st.lat_frames) == (3u));
+        REQUIRE((st.read_words) == (216ull));
+
+        // A driver predating RX_GET_STAMP answers -ENOTTY whatever the
+        // bitstream says. It has to stop being polled, and the state has to say
+        // the anchor is absent rather than "no anchor", which reads as a GPS
+        // antenna that has not been connected yet.
+        stamp_errno = ENOTTY;
+        REQUIRE(!(fpga_sample_stamp(&st)));
+        REQUIRE(!(fpga_sample_stamp_available()));
+        REQUIRE((stamp_count) == (2));
+        REQUIRE(!(fpga_sample_stamp(&st)));
+        REQUIRE((stamp_count) == (2));
+    }
+    else {
+        // the VHF build has no anchor words at those offsets, so nothing may be
+        // read there, and one answer stands for every later poll
+        REQUIRE(!(fpga_sample_stamp(&st)));
+        REQUIRE((stamp_count) == (0));
+        REQUIRE(!(fpga_sample_stamp(&st)));
+        REQUIRE((stamp_count) == (0));
+        REQUIRE(!(fpga_sample_stamp_available()));
+    }
+
+    printf("peri_gpio signature 0x%08x: OK\n", PERI_SIGNATURE);
     return 0;
 }

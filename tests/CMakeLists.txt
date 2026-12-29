@@ -49,6 +49,21 @@ target_include_directories(test_peri_gpio PRIVATE ${KIWI_INCLUDE_DIRS})
 target_compile_definitions(test_peri_gpio PRIVATE KIWI KIWISDR)
 add_test(NAME peri_gpio COMMAND test_peri_gpio)
 
+# The RX sample clock anchor is in the HF bitstream only, and peri.cpp decides
+# from the loaded signature once per process whether to ask the driver for it,
+# so the VHF case (the default above) needs its own executable to be checked
+# against an HF signature.
+add_executable(test_peri_stamp_hf
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_peri_gpio.cpp
+    "${UPSTREAM_DIR}/zynq/peri.cpp"
+    "${UPSTREAM_DIR}/si5351/si5351.cpp"
+    "${UPSTREAM_DIR}/si5351/i2c.cpp"
+    "${UPSTREAM_DIR}/rx/CMSIS/arm_pid_init_f32.cpp"
+)
+target_include_directories(test_peri_stamp_hf PRIVATE ${KIWI_INCLUDE_DIRS})
+target_compile_definitions(test_peri_stamp_hf PRIVATE KIWI KIWISDR PERI_SIGNATURE=0xAA56020C)
+add_test(NAME peri_stamp_hf COMMAND test_peri_stamp_hf)
+
 add_executable(test_audio_rate
     ${CMAKE_CURRENT_SOURCE_DIR}/test_audio_rate.cpp
     "${UPSTREAM_DIR}/init/audio_rate.cpp"

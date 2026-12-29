@@ -47,6 +47,9 @@ typedef enum {
     SAMPLE_CLOCK_GRID,        // ticks and frames do not agree with rx_decim
     SAMPLE_CLOCK_RESET,       // the FPGA counters restarted (RX chain reset)
     SAMPLE_CLOCK_PPS_SKIP,    // a PPS edge came and went without being paired
+    // The loaded bitstream has no anchor to read: it is in the HF build only, so
+    // a VHF receiver never stamps. An older kernel driver says the same thing.
+    SAMPLE_CLOCK_NO_SUPPORT,
 } sample_clock_reason_t;
 
 typedef struct {

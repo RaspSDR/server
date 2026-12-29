@@ -40,6 +40,7 @@ typedef struct {
 static hw_read_t hw_q[8];
 static int hw_qn, hw_qi;
 static u64_t hw_pps_clocks;
+static bool hw_support = true;   // whether this bitstream has the anchor at all
 
 static void hw_clear() {
     hw_qn = 0;
@@ -55,8 +56,14 @@ static void hw_push(bool have, const sample_stamp_t* st) {
 
 // Reads past the script repeat the last entry: the data pump polls the anchor
 // many times between PPS edges, and that is the ordinary case.
+// The HF bitstream implements the anchor; the VHF build does not, and neither
+// does a driver predating RX_GET_STAMP. The scripted hardware says which.
+bool fpga_sample_stamp_available() {
+    return hw_support;
+}
+
 bool fpga_sample_stamp(sample_stamp_t* st) {
-    if (hw_qn == 0)
+    if (!hw_support || hw_qn == 0)
         return false;
 
     hw_read_t* r = (hw_qi < hw_qn) ? &hw_q[hw_qi] : &hw_q[hw_qn - 1];
@@ -502,6 +509,47 @@ int main() {
     REQUIRE(sample_clock_pps_read(&clocks, &edge_tick));
     REQUIRE(edge_tick == 0);
     REQUIRE(sample_clock_pps_state() == SAMPLE_CLOCK_NO_ANCHOR);
+
+    // ---- a bitstream with no anchor at all ----
+    //
+    // The anchor is in the HF build only: the 13 channel VHF bitstream has no
+    // room for it. There is then nothing that will ever stamp a block, so the
+    // state has to name that rather than wait for a GPS antenna, and the FPGA
+    // counters must not be polled for words that do not exist.
+    hw_support = false;
+    sample_clock_setup(RX_DECIM, WPF, MAX_LAG);
+    stamp_at(&st, 4, SECS(13), 5000);
+    st.read_words = (u64_t)st.lat_frames * WPF;
+    st.lag_words = 0;
+    hw_clear();
+    hw_push(true, &st);
+    REQUIRE(sample_clock_block_tick(NRX_SAMPS) == 0);
+    REQUIRE(sample_clock_state() == SAMPLE_CLOCK_NO_SUPPORT);
+    REQUIRE(sample_clock_pps_state() == SAMPLE_CLOCK_NO_SUPPORT);
+
+    // the PPS counter is in both builds, so the interval the ADC clock is
+    // corrected from is still measured: only the tick of its edge is missing
+    hw_pps_clocks = ADC_HZ;
+    REQUIRE(sample_clock_pps_read(&clocks, &edge_tick));
+    REQUIRE(clocks == ADC_HZ);
+    REQUIRE(edge_tick == 0);
+    REQUIRE(sample_clock_pps_state() == SAMPLE_CLOCK_NO_SUPPORT);
+
+    // and it stays that way: no later read turns the anchor on
+    hw_pps_clocks = 0;
+    REQUIRE(!sample_clock_pps_read(&clocks, &edge_tick));
+    hw_clear();
+    hw_push(true, &st);
+    REQUIRE(sample_clock_block_tick(NRX_SAMPS) == 0);
+    REQUIRE(sample_clock_state() == SAMPLE_CLOCK_NO_SUPPORT);
+
+    // back to a bitstream that has it: the same scenario stamps again
+    hw_support = true;
+    sample_clock_setup(RX_DECIM, WPF, MAX_LAG);
+    hw_clear();
+    hw_push(true, &st);
+    REQUIRE(sample_clock_block_tick(NRX_SAMPS) == expect_tick(st.read_words / WPF - NRX_SAMPS));
+    REQUIRE(sample_clock_state() == SAMPLE_CLOCK_OK);
 
     printf("sample_clock: OK\n");
     return 0;

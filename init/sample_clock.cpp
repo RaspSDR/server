@@ -300,6 +300,7 @@ const char* sample_clock_reason_name(sample_clock_reason_t reason) {
         case SAMPLE_CLOCK_GRID:      return "tick and frame counters disagree";
         case SAMPLE_CLOCK_RESET:     return "RX chain reset";
         case SAMPLE_CLOCK_PPS_SKIP:  return "PPS edge not paired";
+        case SAMPLE_CLOCK_NO_SUPPORT: return "no sample anchor in this bitstream or driver";
     }
     return "unknown";
 }
@@ -325,10 +326,25 @@ sample_clock_reason_t sample_clock_pps_state() {
     return sc.pps_reason;
 }
 
+// The anchor is in the HF bitstream only, so a VHF receiver (and a driver that
+// predates RX_GET_STAMP) has nothing to read. Record that as the reason, so the
+// log says what is missing rather than waiting for a GPS antenna that would not
+// help, and leave the FPGA counters alone.
+static bool sample_clock_no_support() {
+    if (fpga_sample_stamp_available())
+        return false;
+
+    lock_enter(&sc_lock);
+    sample_clock_give_up(&sc, SAMPLE_CLOCK_NO_SUPPORT);
+    lock_leave(&sc_lock);
+
+    return true;
+}
+
 u64_t sample_clock_block_tick(u4_t nrx_samps) {
     sample_stamp_t st;
 
-    if (!fpga_sample_stamp(&st))
+    if (sample_clock_no_support() || !fpga_sample_stamp(&st))
         return 0;
 
     lock_enter(&sc_lock);
@@ -348,6 +364,7 @@ u64_t sample_clock_block_tick(u4_t nrx_samps) {
 }
 
 bool sample_clock_pps_read(u64_t* interval, u64_t* edge_tick) {
+    bool no_support = sample_clock_no_support();
     sample_stamp_t before, after, edge;
 
     *interval = 0;
@@ -365,7 +382,12 @@ bool sample_clock_pps_read(u64_t* interval, u64_t* edge_tick) {
 
     *interval = clocks;
 
-    sample_clock_reason_t reason = sample_pps_anchor(have_before, &before, have_after, &after, &edge);
+    // The PPS counter exists in both bitstream builds, so the interval is still
+    // measured and still corrects the ADC clock; only the tick of the edge it
+    // belongs to is missing, which is what leaves the IQ stream unstamped.
+    sample_clock_reason_t reason =
+        no_support ? SAMPLE_CLOCK_NO_SUPPORT
+                   : sample_pps_anchor(have_before, &before, have_after, &after, &edge);
 
     if (reason == SAMPLE_CLOCK_OK) {
         lock_enter(&sc_lock);

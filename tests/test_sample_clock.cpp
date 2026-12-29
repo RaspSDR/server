@@ -543,6 +543,13 @@ int main() {
     REQUIRE(sample_clock_block_tick(NRX_SAMPS) == 0);
     REQUIRE(sample_clock_state() == SAMPLE_CLOCK_NO_SUPPORT);
 
+    // the reason names go on /status verbatim, so they are something a consumer
+    // parses rather than only prose for the log
+    REQUIRE(strcmp(sample_clock_reason_name(SAMPLE_CLOCK_OK), "locked") == 0);
+    REQUIRE(strcmp(sample_clock_reason_name(SAMPLE_CLOCK_NO_SUPPORT),
+        "no sample anchor in this bitstream or driver") == 0);
+    REQUIRE(strcmp(sample_clock_reason_name(SAMPLE_CLOCK_NO_ANCHOR), "no anchor") == 0);
+
     // back to a bitstream that has it: the same scenario stamps again
     hw_support = true;
     sample_clock_setup(RX_DECIM, WPF, MAX_LAG);

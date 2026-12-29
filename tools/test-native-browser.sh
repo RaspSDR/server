@@ -71,6 +71,29 @@ while ! curl --fail --silent --max-time 2 "http://127.0.0.1:$port/status" >/dev/
     sleep 1
 done
 
+# /status has to say whether the IQ stream is on the GPS grid. A consumer that
+# decides whether a receiver can be TDoA sampled cannot tell that from
+# gps_good/adc_clk, which only say the ADC clock is GPS corrected, and the fake
+# receiver has no sample clock anchor at all, so it must report the absence
+# rather than leave the field out.
+status_body=$(curl --fail --silent --max-time 5 "http://127.0.0.1:$port/status") || {
+    echo "could not read /status"
+    tail -200 "$log_file"
+    exit 1
+}
+for field in sample_clock sample_clock_gps; do
+    if ! printf '%s\n' "$status_body" | grep -q "^$field="; then
+        echo "/status has no $field line"
+        tail -200 "$log_file"
+        exit 1
+    fi
+done
+if ! printf '%s\n' "$status_body" | grep -q '^sample_clock=no sample anchor in this bitstream or driver$'; then
+    echo "/status does not report the fake receiver's missing sample clock anchor"
+    tail -200 "$log_file"
+    exit 1
+fi
+
 if ! WEBSDR_HARNESS_URL="http://127.0.0.1:$port/" \
     WEBSDR_UPDATE_FIXTURE_URL="http://127.0.0.1:$fixture_port/" \
     WEBSDR_UPDATE_ROOT=$fixture_root \

@@ -502,6 +502,15 @@ The Vivado design and the kernel driver live in the parent image repository
   difference between "connect an antenna" and "this receiver cannot". A new HF
   bitstream on an installed pre-`RX_GET_STAMP` driver is the normal intermediate
   state during a rollout: the FPGA half is live, the timestamps are not.
+- `/status` publishes that state as `sample_clock=` and `sample_clock_gps=`,
+  each naming the first reason the IQ stream is not on the GPS grid; `locked`
+  is the only value that means the timestamps are good. Read those two lines
+  before blaming a TDoA problem on the timestamps: `no sample anchor in this
+  bitstream or driver` means the card still has the old `websdr_hf.bit` or
+  `boot.bin`, while `no anchor` means the 1PPS edge has not arrived. Neither is
+  derivable from `gps_good`/`adc_clk`, which only say the ADC clock is GPS
+  corrected, and a corrected clock with unstamped samples is exactly the state
+  the anchor was added to distinguish.
 - `CONFIG_AD8370` is `y`, so a driver change needs a new `boot.bin` on the card
   and a reboot. A bitstream whose channel fields are unchanged still works with
   the installed driver, so the FPGA half can be validated on its own.

@@ -723,6 +723,16 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
                  "clk_ext_gps=%d,%d\n"
                  "adc_clk=%.6f\n"
                  "airband_clk=%d,%d,%d\n"
+                 // Whether the IQ stream is on the GPS grid, and whether a GPS
+                 // second can be attached to it. The ADC clock can be GPS
+                 // corrected (gps_good) while the samples are still unstamped,
+                 // so a consumer that has to decide whether this receiver can be
+                 // TDoA sampled needs these and not just gps_good. "locked" is
+                 // the only value that means the timestamps are good; the others
+                 // say what is missing, and "no sample anchor in this bitstream
+                 // or driver" says it never can be (the anchor is HF-only).
+                 "sample_clock=%s\n"
+                 "sample_clock_gps=%s\n"
                  "uptime=%d\n"
                  "gps_date=%d,%d\n"
                  "date=%s\n"
@@ -771,6 +781,8 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
                  adc_clock_system() / MHz,
                  clk.airband_profile_requested, clk.airband_profile_effective,
                  clk.airband_profile_forced ? 1 : 0,
+                 sample_clock_reason_name(sample_clock_state()),
+                 sample_clock_reason_name(sample_clock_pps_state()),
                  timer_sec(),
                  1, 1,
                  utc_ctime_r(buf),

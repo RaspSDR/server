@@ -56,6 +56,18 @@ add_executable(test_audio_rate
 target_include_directories(test_audio_rate PRIVATE ${KIWI_INCLUDE_DIRS})
 add_test(NAME audio_rate COMMAND test_audio_rate)
 
+# The RX sample clock anchor the FPGA latches at a PPS edge is carried forward to
+# each IQ block by pure counter arithmetic; the receiver's GPS timestamps are only
+# as good as that. Checked without a receiver because every failure mode (a 32-bit
+# tick wrap, an RX chain reset, a full DMA FIFO, a reader that fell behind the
+# ring) is a counter relation rather than a hardware signal.
+add_executable(test_sample_clock
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_sample_clock.cpp
+    "${UPSTREAM_DIR}/init/sample_clock.cpp"
+)
+target_include_directories(test_sample_clock PRIVATE ${KIWI_INCLUDE_DIRS})
+add_test(NAME sample_clock COMMAND test_sample_clock)
+
 add_executable(test_port_check
     ${CMAKE_CURRENT_SOURCE_DIR}/test_port_check.cpp
     "${UPSTREAM_DIR}/net/port_check.cpp"

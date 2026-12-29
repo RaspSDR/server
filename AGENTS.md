@@ -467,6 +467,46 @@ If the receiver reboots and its SSH host key changes, stop and independently
 verify the new fingerprint. Never disable strict host-key checking or remove
 the existing `known_hosts` entry merely to continue a test.
 
+### FPGA bitstream and kernel driver
+
+The Vivado design and the kernel driver live in the parent image repository
+(`../web-888`): `verilog/` and `scripts/` for the block design,
+`patches/ad8370_driver.c` for the driver, and a `Makefile` that produces
+`tmp/<name>.bit`, `zImage.bin` and `boot.bin`. The server consumes the result.
+
+- One design builds two bitstreams: HF (`sdr_receiver_kiwi`, 12 RX channels) and
+  VHF (`vhf_sdr_receiver_kiwi`, 13). `zynq/peri.cpp` loads one at server startup
+  with `cat /media/mmcblk0p1/websdr_<hf|vhf>.bit > /dev/xdevcfg`, so replacing
+  that file on the card and restarting `sdrd` changes the FPGA without a reboot.
+  The card copy is what runs after every boot: copy it off and record its sha256
+  before replacing it.
+- The status block at `0x41000000` begins with a signature word whose `[7:0]` is
+  the RX channel count, `[11:8]` the waterfall channel count and `[23:16]` the
+  status layout (`0x55` without the RX sample clock anchor, `0x56` with it). The
+  driver indexes its channel arrays with the first two, so they must not move.
+  New status words are appended at the end, and a reader may only touch the
+  anchor words when the layout byte says they are implemented: words beyond the
+  implemented block return stale values, not zeros.
+- The anchor is HF-only; the VHF build has no room for it and fails placement
+  with it. Anything that needs it, TDoA sampling included, is HF-only.
+- `CONFIG_AD8370` is `y`, so a driver change needs a new `boot.bin` on the card
+  and a reboot. A bitstream whose channel fields are unchanged still works with
+  the installed driver, so the FPGA half can be validated on its own.
+- Building the image needs Vivado and Vitis on `PATH`
+  (`/opt/Xilinx/Vivado/2023.1/bin`, `/opt/Xilinx/Vitis/2023.1/bin`, and the
+  Vitis `gnu/aarch32/lin/gcc-arm-none-eabi/bin` for the FSBL), plus
+  `LD_LIBRARY_PATH` pointing at a directory holding `libtinfo.so.5` passed as a
+  make argument because the `Makefile` blanks it:
+
+  ```sh
+  make LD_LIBRARY_PATH=$HOME/libcompat bit boot.bin
+  ```
+
+  When that run fails in the FSBL step after regenerating it, finish it by hand:
+  `xsct scripts/fsbl.tcl <name> ps7_cortexa9_0`, then link
+  `patches/red_pitaya_fsbl_hooks.c` into `tmp/<name>.fsbl/`, re-apply
+  `patches/fsbl.patch` to `fsbl_hooks.c`, and `make -C tmp/<name>.fsbl`.
+
 ## Change guidelines
 
 - Follow the existing C/C++ style in the file being changed. The codebase

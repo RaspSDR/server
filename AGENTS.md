@@ -488,7 +488,17 @@ The Vivado design and the kernel driver live in the parent image repository
   anchor words when the layout byte says they are implemented: words beyond the
   implemented block return stale values, not zeros.
 - The anchor is HF-only; the VHF build has no room for it and fails placement
-  with it. Anything that needs it, TDoA sampling included, is HF-only.
+  with it. Anything that needs it, TDoA sampling included, is HF-only, and only
+  the HF bitstream has to be rebuilt for anchor work (`boot.bin` and
+  `tmp/sdr_receiver_kiwi.bit`); `make all` also regenerates the VHF build, which
+  takes about as long again and changes no capability.
+- `fpga_sample_stamp_available()` in `zynq/peri.cpp` is how the server learns
+  this: it reads the layout byte once and stops asking the driver when a driver
+  answers `-ENOTTY` for `RX_GET_STAMP`. The sample clock then reports
+  `SAMPLE_CLOCK_NO_SUPPORT` instead of a missing PPS edge, which is the
+  difference between "connect an antenna" and "this receiver cannot". A new HF
+  bitstream on an installed pre-`RX_GET_STAMP` driver is the normal intermediate
+  state during a rollout: the FPGA half is live, the timestamps are not.
 - `CONFIG_AD8370` is `y`, so a driver change needs a new `boot.bin` on the card
   and a reboot. A bitstream whose channel fields are unchanged still works with
   the installed driver, so the FPGA half can be validated on its own.

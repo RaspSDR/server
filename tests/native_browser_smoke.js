@@ -2375,6 +2375,13 @@ function fetchJson(url) {
         });
         await clickAdminNav('id-nav-gps');
         await adminPage.waitForTimeout(200);
+        // The solution table only exists as data if the GPS JSON survives the
+        // trip to the client, so wait for rows rather than for the empty table
+        // element the page always creates.
+        await adminPage.waitForFunction(
+            () => document.querySelectorAll('.ui-admin-gps .id-gps-info tr').length > 1,
+            null, { timeout: 10000 }
+        );
         const adminGPS = await adminPage.evaluate(() => {
             const page = document.querySelector('.ui-admin-gps');
             return {
@@ -2382,6 +2389,7 @@ function fetchJson(url) {
                 sections: Array.from(page.querySelectorAll('.ui-admin-section > header h3'),
                     heading => heading.textContent),
                 infoTable: !!page.querySelector('.id-gps-info'),
+                infoRows: page.querySelectorAll('.id-gps-info tr').length,
                 channelTable: !!page.querySelector('.id-gps-ch'),
                 skyCanvas: !!page.querySelector('#id-gps-azel-canvas')
             };
@@ -3175,6 +3183,7 @@ function fetchJson(url) {
         if (adminGPS.heading !== 'GPS' ||
             adminGPS.sections.join(',') !== 'Receiver solution,Satellite channels' ||
             !adminGPS.infoTable ||
+            adminGPS.infoRows < 2 ||
             !adminGPS.channelTable ||
             !adminGPS.skyCanvas)
             throw new Error(`invalid modern admin GPS page: ${JSON.stringify(adminGPS)}`);

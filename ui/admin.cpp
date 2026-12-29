@@ -1030,7 +1030,15 @@ void c2s_admin(void* param) {
                     c = &gps.ch[i];
                     int prn = -1;
                     char prn_s = 'x';
-                    if (c->sat >= 0) {
+                    // A channel can name a satellite slot that has no name in it
+                    // yet: the slot table is only filled in as the GPS decoder
+                    // registers satellites, and find_sat() returns MAX_SATS when
+                    // it runs out of slots. Formatting the empty entry would put
+                    // a NUL in the middle of the JSON, and because kstr_asprintf()
+                    // appends by strlen() that silently drops the rest of the
+                    // entry -- the client is then handed a truncated list it
+                    // cannot parse and the page stays blank.
+                    if (c->sat >= 0 && c->sat < MAX_SATS && Sats[c->sat].prn != -1 && Sats[c->sat].prn_s[0] != '\0') {
                         prn_s = Sats[c->sat].prn_s[0];
                         prn = Sats[c->sat].prn;
                     }

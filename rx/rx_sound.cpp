@@ -538,13 +538,15 @@ void c2s_sound(void* param) {
 
             TYPECPX* in_samps_c = rx->in_samps[rx->rd_pos];
 
-            // check 48-bit ticks counter timestamp in audio IQ stream
-            // The data pump has no per-buffer tick source yet and stamps 0, and
-            // time_diff48() measures that from zero through the 48-bit wrap:
-            // days of ADC clock, which fmod() folds into a plausible looking but
-            // meaningless gpssec. An unstamped block therefore gets no offset.
+            // check the sample clock tick stamp in the audio IQ stream
+            // Both halves have to be present: the tick of a block read out of the
+            // DMA pipeline sits behind the PPS edge the GPS solution names, so a
+            // missing half is not a zero-length difference but the absence of a
+            // reference, and fmod() would fold anything else into a plausible
+            // looking but meaningless gpssec.
             const u64_t ticks = rx->ticks[rx->rd_pos];
-            const u64_t dt = time_diff48_stamp(ticks, clk.ticks); // time difference to last GPS solution
+            const bool stamped = (ticks != 0 && clk.ticks != 0);
+            const s64_t dt = time_diff_stamp(ticks, clk.ticks); // time difference to last GPS solution
 #if 0
 			static u64_t last_ticks[MAX_RX_CHANS] = {0};
 			static u4_t  tick_seq[MAX_RX_CHANS]   = {0};
@@ -660,11 +662,29 @@ void c2s_sound(void* param) {
                                    gps_week_sec);
 
             // FIXME: could this block be moved outside the loop since it only effects the header?
-            s->out_pkt_iq.h.gpssec = u4_t(gps_tsp->last_gpssec);
-            s->out_pkt_iq.h.gpsnsec = gps_tsp->init ? u4_t(1e9 * (gps_tsp->last_gpssec - s->out_pkt_iq.h.gpssec)) : 0;
-            // real_printf("__GPS__ gpssec=%.9f diff=%.9f\n",  gps_tsp->gpssec, gps_tsp->gpssec - gps_tsp->last_gpssec);
-            const double dt_to_pos_sol = gps_tsp->last_gpssec - clk.gps_secs;
-            s->out_pkt_iq.h.last_gps_solution = gps_tsp->init ? ((clk.ticks == 0) ? 255 : u1_t(std::min((double)254.0, dt_to_pos_sol))) : 0;
+            if (stamped) {
+                s->out_pkt_iq.h.gpssec = u4_t(gps_tsp->last_gpssec);
+                s->out_pkt_iq.h.gpsnsec = gps_tsp->init ? u4_t(1e9 * (gps_tsp->last_gpssec - s->out_pkt_iq.h.gpssec)) : 0;
+                // real_printf("__GPS__ gpssec=%.9f diff=%.9f\n",  gps_tsp->gpssec, gps_tsp->gpssec - gps_tsp->last_gpssec);
+                // How far the block's timestamp is from the last GPS solution. A
+                // block in the pipeline sits behind the edge that solution names,
+                // so the difference is normally a small negative number; it is the
+                // distance either way that says how stale the position is, not the
+                // sign, and a negative value would not fit the byte the client
+                // reads it from.
+                const double dt_to_pos_sol = fabs(gps_tsp->last_gpssec - clk.gps_secs);
+                s->out_pkt_iq.h.last_gps_solution = gps_tsp->init ? u1_t(std::min((double)254.0, dt_to_pos_sol)) : 0;
+            }
+            else {
+                // No sample clock stamp for this block: say so instead of
+                // reporting a second measured from an absent anchor. 255 is the
+                // value the receiver already uses for "no GPS solution", and
+                // gpssec 0 is what it sends when the timestamps are not released
+                // to the connection at all.
+                s->out_pkt_iq.h.gpssec = 0;
+                s->out_pkt_iq.h.gpsnsec = 0;
+                s->out_pkt_iq.h.last_gps_solution = 255;
+            }
             if (!gps_tsp->init) gps_tsp->init = true;
             s->out_pkt_iq.h.dummy = 0;
             gps_tsp->last_gpssec = gps_tsp->gpssec;

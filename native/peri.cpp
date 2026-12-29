@@ -95,6 +95,19 @@ void fpga_start_pps()
 {
 }
 
+// The fake receiver has no PPS input and no FPGA counters, so the IQ stream
+// stays unstamped here exactly as it was before the sample clock existed.
+bool fpga_sample_stamp(sample_stamp_t* stamp)
+{
+    (void) stamp;
+    return false;
+}
+
+u4_t fpga_rx_lag_limit()
+{
+    return 0;
+}
+
 uint64_t fpga_read_pps()
 {
     return static_cast<uint64_t>(ADC_CLOCK_TYP);

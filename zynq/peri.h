@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sample_clock.h"
+
 #include <sys/wait.h>
 
 #define GPIO_ANTENNA      (1 << 0)
@@ -44,6 +46,16 @@ extern void fpga_rxfreq(int rx_chan, uint64_t freq);
 
 extern void fpga_start_pps();
 extern uint64_t fpga_read_pps();
+
+// The sample clock anchor the FPGA latched at the last PPS edge, together with
+// the driver's position in the RX stream. FALSE when there is nothing to report:
+// an older driver, an RX chain that has not been started, or a read that came
+// back with an error.
+extern bool fpga_sample_stamp(sample_stamp_t* stamp);
+
+// How far ahead of the reader the RX DMA may run before samples start being
+// overwritten. Zero on a platform that has no sample clock to report.
+extern u4_t fpga_rx_lag_limit();
 
 extern int fpga_set_antenna(int mask);
 extern int fpga_set_pga(bool enabled);

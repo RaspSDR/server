@@ -280,6 +280,35 @@ void fpga_start_pps() {
         sys_panic("Start PPS failed");
 }
 
+bool fpga_sample_stamp(sample_stamp_t* stamp) {
+    struct rx_stamp_op op;
+
+    // The driver answers -ENOTTY for a bitstream or kernel that has no anchor,
+    // and -EPERM before the RX chain has been started. Neither is worth a
+    // message: the caller reports the state of the sample clock instead.
+    if (ioctl(ad8370_fd, RX_GET_STAMP, &op))
+        return false;
+
+    stamp->unstable = op.unstable != 0;
+    stamp->seq = op.seq;
+    stamp->lat_tick = op.lat_tick;
+    stamp->lat_frames = op.lat_frames;
+    stamp->lat_words = op.lat_words;
+    stamp->delta = op.delta;
+    stamp->phase = op.phase;
+    stamp->lost = op.lost;
+    stamp->live_words = op.live_words;
+    stamp->write_words = op.write_words;
+    stamp->lag_words = op.lag_words;
+    stamp->read_words = op.read_words;
+
+    return true;
+}
+
+u4_t fpga_rx_lag_limit() {
+    return RX_DMA_RING_WORDS + RX_DMA_FIFO_WORDS + RX_DMA_BURST_WORDS;
+}
+
 uint64_t fpga_read_pps() {
     uint32_t pps;
     int rc;

@@ -66,4 +66,41 @@ struct wf_read_op {
 // read PPS
 #define PPS_READ _IOR('Z', 21, __u32)
 
+// RX sample clock anchor: the (ADC clock, frame, word) triple the FPGA latched
+// at the most recent PPS edge, plus the counters a reader needs to place the
+// samples it has already copied on that grid.
+//
+//   tick(frame) = lat_tick - delta + (frame - (lat_frames - 1)) * 256 * decimate
+//
+// lat_frames == 0 means no frame had completed at the edge, so the anchor cannot
+// be used. lost != 0 means the DMA FIFO refused RX words, which breaks the
+// frame -> buffer position relation as well as the sample stream.
+//
+// The FPGA counters are 32 bits: live_words wraps in about 4 h and live_tick in
+// 35 s, so only differences to a recently read value are meaningful.
+struct rx_stamp_op {
+    __u64 read_words;  // RX words copied to this file since RX_START
+    __u32 seq;         // anchor sequence number, one per PPS edge
+    __u32 lat_tick;
+    __u32 lat_frames;
+    __u32 lat_words;
+    __u32 delta;
+    __u32 phase;
+    __u32 lost;
+    __u32 live_tick;
+    __u32 live_frames;
+    __u32 live_words;
+    __u32 write_words; // words written by the DMA (its ring position)
+    __u32 lag_words;   // live_words - read_words, i.e. unread samples in the ring
+    __u32 unstable;    // the snapshot straddled a PPS edge: retry
+} __attribute__((packed));
+#define RX_GET_STAMP _IOR('Z', 22, struct rx_stamp_op)
+
+// Mirrors the RX DMA geometry in the kernel driver: DMA_BUFFER_SIZE / 4 words of
+// ring, plus the FIFO in front of it and the AXI burst being written. A reader
+// that leaves more than all of this unread has had samples overwritten.
+#define RX_DMA_RING_WORDS (511 * 1024 / 4)
+#define RX_DMA_FIFO_WORDS 128
+#define RX_DMA_BURST_WORDS 32
+
 /*-------------------------------------------------------------------------------------------------------------------------------------*/

@@ -389,6 +389,29 @@ Check that no users are connected before interrupting the production service:
 curl -fsS http://web-888.local:8073/status
 ```
 
+The GPS path on the target has no client tools to look at. gpsd 3.25 runs
+`-p -n -f 8N1 -s 9600 ... /dev/ttyPS1 /dev/pps0` (`-p` = never reconfigure the
+receiver, `-n` = poll without waiting for a client, `-P` = pidfile, not packet
+style), there is no `gpspipe`/`cgps`/`gpsmon` installed, and busybox `nc` cannot
+speak the request protocol: it sends no greeting and answers every JSON line with
+`{"class":"ERROR"}`. What works is what the server itself does -- `gps_open
+("localhost", "2947")`, `gps_stream(&h, WATCH_ENABLE, NULL)`, `gps_mainloop()` --
+so a check of what the daemon actually reports is a small libgps client built with
+the cross compiler:
+
+```sh
+./build-arm/cross-bin/clang -O1 -I$HOME/alpine/alpine-root/usr/include \
+    -o /tmp/probe.arm /tmp/probe.c -L$HOME/alpine/alpine-root/usr/lib -lgps
+```
+
+`gps_read()` is non-blocking in 3.25 and returns a report with nothing set; only
+`gps_mainloop()` waits. Reading `/dev/ttyPS1` directly is meaningless while gpsd
+holds it -- the sentences get split between the two readers. The daemon's own
+verdict is in `chronyc sources`: its `GPS` refclock sample is the solution time
+and its `PPS` sample is the edge, so `#*` on PPS with a microsecond sample and
+`#x` on GPS with a multi-second sample says the serial path is late rather than
+the antenna being wrong.
+
 Build the ARM release on the host and verify the artifact before deployment:
 
 ```sh
@@ -422,13 +445,18 @@ and hardware errors remain visible:
 ssh -t root@web-888.local 'cd /root && ./websdr.bin'
 ```
 
-To stop it from another SSH session, use `pkill -x websdr.bin`, and keep that in
-its own `ssh` invocation. `pkill -f` matches the remote shell's command line:
-plain `pkill -f websdr.bin` matches it, and so does the bracketed
-`pkill -f '[w]ebsdr.bin'` as soon as another argument in the same command names
-the file (`rm -f /root/websdr.bin`). The shell kills itself there and the rest of
-the restore -- remove the test binary, start `sdrd` -- never runs, leaving the
-service down.
+To stop it from another SSH session, use `kill -TERM $(pidof websdr.bin)`, and
+keep that in its own `ssh` invocation. The server catches SIGTERM, drains its
+tasks and exits, so the shutdown is visible in the log. The `pkill` forms do not
+work on that busybox: `pkill -x websdr.bin` left every process running, and
+`pkill -f websdr.bin` matches the remote shell's own command line -- as does the
+bracketed `pkill -f '[w]ebsdr.bin'` as soon as another argument in the same
+command names the file (`rm -f /root/websdr.bin`). The shell kills itself there
+and the rest of the restore -- remove the test binary, start `sdrd` -- never
+runs, leaving the service down. `pidof websdr.bin` also lists the
+`websdr.drm-*` helper processes, which is the wanted set; check with
+`ps | grep websdr` afterwards, because busybox `pgrep -f` misses instances whose
+argv the init script rewrote.
 
 Confirm FPGA and peripheral initialization, the expected receiver/waterfall
 channel counts, and the HTTP listener. From another terminal, verify `/status`
@@ -537,6 +565,30 @@ The Vivado design and the kernel driver live in the parent image repository
   corrected, and a corrected clock with unstamped samples is exactly the state
   the anchor was added to distinguish. The admin GPS page shows the same two
   strings below the receiver solution table, so the two places cannot disagree.
+  A third value, `sample_clock_gps_diff=`, is how far the second a GPS solution
+  names is from the second the PPS edge names (negative = the solution is late);
+  `none` means there was nothing to compare, which is not the same as agreeing.
+  It is published rather than judged, because how much lag to accept is the
+  operator's call, and it is the only witness that the clock the PPS timestamps
+  come from is at the right absolute second.
+- The 1PPS the FPGA produces also goes to the kernel PPS subsystem, so
+  `/sys/class/pps/pps0/assert` (and `/dev/pps0`, which is gpsd's) holds the last
+  edge's time and a per-edge count. That is the second the IQ stamps are named
+  from: chrony holds the system clock to the same edge (`refclock PPS`, stratum
+  1), and the measured assert times land within ~3 us of the whole second.
+  `fpga_pps_edge()` in `zynq/peri.cpp` reads the attribute rather than the device
+  because the device has one watcher at a time.
+- Do not name a stamp from a gpsd solution's second. It is only as current as the
+  serial link that carried it, and on the bench (9600 baud, `$GPGSV` for three
+  constellations, 91-100% of the link occupied) the solution time arrived 5.2-6.4
+  s late while the PPS timestamps stayed microseconds off the boundary. A leap
+  second is the same shape of error from the other side: the table-keyed GPS
+  second advances by two across an insertion while the tick grid advances by one.
+  `gps/gps_time.h` keeps both facts and `pps_task()` in `gps/gps.cpp` compares
+  them: consecutive edges must advance the edge count and the stamped GPS second by
+  exactly one each, which is what lets an inserted leap second through (the clock
+  repeats a UTC second while the offset advances) and refuses a stepped clock or a
+  lost edge.
 - `CONFIG_AD8370` is `y`, so a driver change needs a new `boot.bin` on the card
   and a reboot. A bitstream whose channel fields are unchanged still works with
   the installed driver, so the FPGA half can be validated on its own.

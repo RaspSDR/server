@@ -147,6 +147,14 @@ typedef struct {
     double StatLat, StatLon, StatAlt, sgnLat, sgnLon;
     char StatNS, StatEW;
     signed delta_tLS, delta_tLSF;
+
+    // The leap offset this receiver decoded for itself, or 0 when its sentences
+    // carry none. Not the same thing as delta_tLS, which is the offset the
+    // solution's second was named with and may have come from the published
+    // table. The PPS edge the samples are stamped against picks its own offset
+    // from the same table (gps/gps_time.h), and this is the only input that can
+    // say the receiver knows better.
+    signed leap_sec_reported;
     int soln_type;
     gps_chan_t ch[GPS_MAX_CHANS];
 

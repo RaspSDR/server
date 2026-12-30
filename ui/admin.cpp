@@ -1092,10 +1092,19 @@ void c2s_admin(void* param) {
                 // samples being on the GPS grid, so the page is told both halves
                 // of the sample clock state as well. Same strings as /status, so
                 // the answer cannot differ between the two places.
+                // Same as /status: the difference between the second a solution
+                // names and the second the PPS edge names. null when there is
+                // nothing to compare, which is not the same as agreeing.
+                char gps_time_diff_str[32];
+                if (clk.gps_time_diff_valid)
+                    snprintf(gps_time_diff_str, sizeof(gps_time_diff_str), "%.3f", clk.gps_time_diff);
+                else
+                    snprintf(gps_time_diff_str, sizeof(gps_time_diff_str), "null");
+
                 sb = kstr_asprintf(sb, ",\"acq\":%d,\"track\":%d,\"good\":%d,\"fixes\":%d,\"fixes_min\":%d,\"adc_clk\":%.6f,\"adc_corr\":%d,\"is_corr\":%d"
-                                       ",\"sample_clock\":\"%s\",\"sample_clock_gps\":\"%s\"}",
+                                       ",\"sample_clock\":\"%s\",\"sample_clock_gps\":\"%s\",\"sample_clock_gps_diff\":%s}",
                                    gps.acquiring ? 1 : 0, gps.tracking, gps.good, gps.fixes, gps.fixes_min, adc_clock_system() / 1e6, clk.adc_gps_clk_corrections, clk.is_corr ? 1 : 0,
-                                   sample_clock_reason_name(sample_clock_state()), sample_clock_reason_name(sample_clock_pps_state()));
+                                   sample_clock_reason_name(sample_clock_state()), sample_clock_reason_name(sample_clock_pps_state()), gps_time_diff_str);
 
                 send_msg_encoded(conn, "MSG", "gps_update_cb", "%s", kstr_sp(sb));
                 kstr_free(sb);

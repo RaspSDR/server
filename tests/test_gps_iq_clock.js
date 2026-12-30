@@ -39,13 +39,13 @@ function load_client() {
 }
 
 // both halves of the state, as the server sends them
-function render(sample_clock, sample_clock_gps) {
+function render(sample_clock, sample_clock_gps, gps_diff) {
     const { context, elements } = load_client();
     context.gps = {
         ch: [], stype: 1, run: '1:00', ttff: null, gpstime: null, utc_offset: null,
         lat: 0, acq: 0, track: 0, good: 0, fixes: 0, fixes_min: 0,
         adc_clk: 122.88, adc_corr: 0, is_corr: 0,
-        sample_clock, sample_clock_gps
+        sample_clock, sample_clock_gps, sample_clock_gps_diff: gps_diff
     };
     context.gps_update_admin_cb();
     return elements['id-gps-iq'].innerHTML;
@@ -87,5 +87,29 @@ assert.strictEqual(badge(html, 'GPS second').value, 'PPS edge not paired');
 html = render(undefined, undefined);
 assert.match(html, /IQ sample clock<\/div>: unknown/);
 assert.match(html, /GPS second<\/div>: unknown/);
+
+// The third piece is the distance between the second the PPS edge names and the
+// one a solution names. The stamps are built from the first, so this is the
+// witness that the clock underneath them is at the right absolute second, and a
+// serial link that cannot carry its receiver's sentences shows up here as seconds
+// of lag while both halves above stay locked. Measured on the bench at 9600 baud:
+// -5.4 s, with sample_clock= and sample_clock_gps= both locked.
+html = render('locked', 'locked', -0.004);
+assert.deepStrictEqual(badge(html, 'GPS solution second'),
+    { classes: ['w3-round-xlarge', 'w3-padding-LR-6', 'w3-green', 'w3-show-span'], value: '-0.004 s' });
+
+html = render('locked', 'locked', -5.417);
+assert.strictEqual(badge(html, 'GPS solution second').value, '-5.417 s');
+assert.ok(badge(html, 'GPS solution second').classes.includes('w3-red'));
+
+// no witness is not agreement: a receiver with no solution, or one whose edge
+// cannot be named, says so rather than showing a reassuring zero
+html = render('locked', 'locked', null);
+assert.strictEqual(badge(html, 'GPS solution second').value, 'none to compare');
+assert.ok(badge(html, 'GPS solution second').classes.includes('w3-red'));
+
+// and a server that predates the field is in the same category
+html = render(undefined, undefined, undefined);
+assert.strictEqual(badge(html, 'GPS solution second').value, 'none to compare');
 
 console.log('admin GPS page IQ sample clock state tests passed');

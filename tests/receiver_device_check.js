@@ -183,13 +183,23 @@ async function receiveSession(browser, freq_khz, collect_iq) {
         '/status carries sample_clock=', `value "${sampleClock}"`);
     check(sampleClockGps !== undefined && sampleClockGps !== '',
         '/status carries sample_clock_gps=', `value "${sampleClockGps}"`);
+    check(fields.sample_clock_gps_diff !== undefined,
+        '/status carries sample_clock_gps_diff=', `value "${fields.sample_clock_gps_diff}"`);
 
     // "locked" is the only value that means the IQ stream is on the GPS grid;
     // every other string says what is missing (init/sample_clock.cpp). The point
     // of the check is that the two halves and the wire agree, not that any
     // particular reason is expected, so no value list is duplicated here.
+    // The distance between the second a GPS solution names and the second the PPS
+    // edge names. The stamps use the second the edge names, so this number is the
+    // witness that the clock underneath them is the right absolute one; seconds of
+    // lag here with both states locked means the serial path is behind, not that
+    // the timestamps are. Reported, not judged: how much of it to accept is the
+    // operator's call.
+    const gpsDiff = fields.sample_clock_gps_diff;
+    console.log(`sample_clock=${sampleClock} sample_clock_gps=${sampleClockGps} gps_diff=${gpsDiff}`);
+
     const claimsLocked = sampleClock === 'locked';
-    console.log(`sample_clock=${sampleClock} sample_clock_gps=${sampleClockGps}`);
 
     // ---- 2. a client can receive, and the wire agrees with the claim ----
     const browser = await chromium.launch({ headless: !process.argv.includes('--headed') });
@@ -255,8 +265,13 @@ async function receiveSession(browser, freq_khz, collect_iq) {
 
                 // samples, network and the sound path put a fraction of a second
                 // between the packet and the host, so the centre is expected to
-                // sit slightly early rather than exactly on 0
-                check(Math.abs(median) <= 2.0, 'the stamped second is the second the samples were taken',
+                // sit slightly early rather than exactly on 0. The receiver names
+                // the second from its own PPS edge, so what is left here is that
+                // pipeline plus the host clock's own error -- half a second is
+                // generous for both and still refuses the failure this is for: a
+                // second taken from a source that reports it seconds late, which
+                // measured 5.4 s on the bench before the stamp was tied to the edge.
+                check(Math.abs(median) <= 0.5, 'the stamped second is the second the samples were taken',
                     `median ${median.toFixed(3)}s off, ${stamped.length} packets`);
                 check(spread <= 0.25, 'the stamp grid keeps step with the host clock',
                     `${spread.toFixed(3)}s spread over ${(stamped[stamped.length - 1].t_host - stamped[0].t_host) / 1000}s`);

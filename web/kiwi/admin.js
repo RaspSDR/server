@@ -2708,6 +2708,16 @@ function gps_iq_clock_html()
 		s += (value === undefined || value === null) ? ' unknown' :
 			' ' + w3_span('w3-round-xlarge w3-padding-LR-6 '+ ('locked' == value ? 'w3-green' : 'w3-red'), value);
 	}
+
+	// How far the second the GPS solution names is from the second the PPS edge
+	// names. The IQ stamps are built from the PPS one; the solution's second is
+	// the witness that the clock underneath those timestamps is the right
+	// absolute one, so a serial link that cannot carry what its receiver emits
+	// shows up here as seconds of lag while both halves above stay locked.
+	var off = gps.sample_clock_gps_diff;
+	s += '&nbsp; &nbsp; ' + w3_span('w3-text-gray', 'GPS solution second') + ':';
+	s += (off === undefined || off === null) ? ' ' + w3_span('w3-round-xlarge w3-padding-LR-6 w3-red', 'none to compare') :
+		' ' + w3_span('w3-round-xlarge w3-padding-LR-6 ' + (Math.abs(off) <= 1.0 ? 'w3-green' : 'w3-red'), off.toFixed(3) + ' s');
 	return s;
 }
 

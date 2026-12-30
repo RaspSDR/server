@@ -90,7 +90,20 @@ typedef struct {
     int last_adc_clk_corrections;
     int adc_gps_clk_corrections; // GPS-derived corrections
     int temp_correct_offset;
+
+    // The second the IQ stamps are measured from, counted within the GPS week,
+    // and the tick of the PPS edge that second belongs to. Both name that edge:
+    // the second comes from the kernel's timestamp of it, not from the instant a
+    // solution was reported over the serial port (see gps/gps.cpp's pps_task()).
     double adc_clock_base, gps_secs;
+
+    // How far the second a GPS solution names is from the second the PPS edge of
+    // the same instant names, in seconds. The stamps do not use the solution's
+    // second, but it is the only witness here that the clock the PPS timestamps
+    // come from is at the right absolute second, so the difference is reported.
+    // Invalid when there is no solution to compare, or no edge to compare it to.
+    double gps_time_diff;
+    bool gps_time_diff_valid;
     uint32_t gpsdo_ext_clk; // ext clock output
     uint32_t clock_ref;     // reference clock freq
     int manual_adj;

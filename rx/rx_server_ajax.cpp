@@ -704,6 +704,16 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
         char buf[CTIME_R_BUFSIZE];
         dx_db_t* dx_db = &dx.dx_db[DB_STORED];
 
+        // Published with the sample clock state: how far the second a solution
+        // names is from the second the PPS edge names. "none" rather than a
+        // number when there is nothing to compare, so a reader cannot mistake
+        // the absence of a witness for agreement.
+        char gps_time_diff_str[32];
+        if (clk.gps_time_diff_valid)
+            snprintf(gps_time_diff_str, sizeof(gps_time_diff_str), "%.3f", clk.gps_time_diff);
+        else
+            snprintf(gps_time_diff_str, sizeof(gps_time_diff_str), "none");
+
         asprintf(&sb,
                  "status=%s\n%soffline=%s\n"
                  "name=%s\nsdr_hw=KiwiSDR v%d.%d%s%s%s%s%s%s%s%s ⁣\n"
@@ -733,6 +743,15 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
                  // or driver" says it never can be (the anchor is HF-only).
                  "sample_clock=%s\n"
                  "sample_clock_gps=%s\n"
+                 // How far the second a GPS solution names is from the second the
+                 // PPS edge of the same instant names, in seconds (negative when
+                 // the solution is late, which is the usual direction). The IQ
+                 // stamps use the PPS one; this is the witness that the clock the
+                 // PPS timestamps come from is at the right absolute second. A
+                 // serial link that cannot carry the sentences its receiver emits
+                 // shows up here as seconds of lag with sample_clock= still
+                 // locked. "none" when there is no solution, or no edge.
+                 "sample_clock_gps_diff=%s\n"
                  "uptime=%d\n"
                  "gps_date=%d,%d\n"
                  "date=%s\n"
@@ -783,6 +802,7 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
                  clk.airband_profile_forced ? 1 : 0,
                  sample_clock_reason_name(sample_clock_state()),
                  sample_clock_reason_name(sample_clock_pps_state()),
+                 gps_time_diff_str,
                  timer_sec(),
                  1, 1,
                  utc_ctime_r(buf),

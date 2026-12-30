@@ -3195,7 +3195,8 @@ function fetchJson(url) {
             !adminGPS.channelTable ||
             !adminGPS.skyCanvas ||
             adminGPS.iqClock !== 'IQ sample clock: no sample anchor in this bitstream or driver ' +
-                'GPS second: no sample anchor in this bitstream or driver')
+                'GPS second: no sample anchor in this bitstream or driver ' +
+                'GPS solution second: none to compare')
             throw new Error(`invalid modern admin GPS page: ${JSON.stringify(adminGPS)}`);
         if (adminLog.heading !== 'Server log' ||
             adminLog.sections.join(',') !== 'Log controls,Recent activity' ||

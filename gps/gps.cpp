@@ -163,23 +163,107 @@ static void update_gps_info_before(int samp_hour, int samp_min) {
     }
 }
 
-static double t_rx = 0;
-
 static void pps_task(void* param) {
     fpga_start_pps();
     clock_reset_correction();
 
-    for (;;) {
-        // The ADC clocks the PPS counter measured across the last interval, and
-        // the RX sample clock tick of the edge that ended it. Both come from one
-        // read so that clk.gps_secs, clk.pps_ticks and clk.ticks describe the
-        // same edge: an IQ block is timestamped from the second and the tick
-        // together, and a mismatch of one second between them is not a small
-        // error.
-        u64_t ticks, edge_tick;
+    // The edge the second was last named from, so the next one can be checked
+    // against it instead of taken on trust.
+    u4_t prev_seq = 0;
+    double prev_sec = 0.0;
+    bool have_prev = false;
 
-        if (sample_clock_pps_read(&ticks, &edge_tick) && t_rx)
-            clock_correction(t_rx, ticks, edge_tick);
+    for (;;) {
+        u64_t ticks, edge_tick;
+        pps_edge_t before, after;
+
+        // The ADC clocks the PPS counter measured across the last interval, the
+        // RX sample clock tick of the edge that ended it, and the kernel's
+        // timestamp of that edge. They all have to describe the same edge: an IQ
+        // block is timestamped from the second and the tick together, and one
+        // second of mismatch between them is not a small error.
+        //
+        // The two PPS reads bracket the driver read. If they name different
+        // edges, an edge landed while the interval and anchor were being read and
+        // the second on offer is not the one those ticks belong to.
+        bool have_before = fpga_pps_edge(&before);
+        bool have_interval = sample_clock_pps_read(&ticks, &edge_tick);
+        bool have_after = fpga_pps_edge(&after);
+
+        s64_t utc_sec = 0;
+        double residual;
+        sample_clock_reason_t state = SAMPLE_CLOCK_NO_PPS_TIME;
+
+        // Not the interval's own edge: the driver read may have come a
+        // fraction of a second later than the first read, so what matters is the
+        // edge both PPS reads agree on.
+        if (have_before && have_after && before.seq == after.seq &&
+            pps_edge_second(&after, &utc_sec, &residual))
+            state = SAMPLE_CLOCK_OK;
+
+        // What the serial path has to say for itself, read under the lock that
+        // writes it.
+        lock_enter(&gps_lock);
+        double sol_sec = gps.StatWeekSec;
+        int reported_leap = gps.leap_sec_reported;
+        lock_leave(&gps_lock);
+
+        // The receiver data path names seconds within the GPS week, so the leap
+        // offset is looked up for the second just chosen rather than for the
+        // instant the solution was taken at: on a receiver whose serial link
+        // cannot carry its own sentences those are different seconds, and can sit
+        // on opposite sides of a leap insertion.
+        double t_rx = -1.0;
+        if (state == SAMPLE_CLOCK_OK) {
+            t_rx = gps_sec_in_week((double)utc_sec, gps_leap_sec_used(reported_leap, (double)utc_sec));
+            if (!(t_rx >= 0.0))
+                state = SAMPLE_CLOCK_TIME_RANGE;
+        }
+
+        // Consecutive edges have to advance the count and the stamped second by
+        // one each. They do not when the PPS subsystem lost an edge, or when the
+        // clock the kernel stamps with was stepped underneath us; either way the
+        // running second is no longer the one the stamps are being measured from.
+        // The stamped second, not the clock's own: an inserted leap second repeats
+        // a clock second while the leap offset advances, and that pair is the grid
+        // staying exactly in step rather than a fault.
+        if (state == SAMPLE_CLOCK_OK && have_prev &&
+            !pps_edge_advance(prev_seq, prev_sec, after.seq, t_rx))
+            state = SAMPLE_CLOCK_CLOCK_STEP;
+
+        // An edge whose tick paired but whose second cannot be named is no more
+        // usable than one that did not pair.
+        sample_clock_pps_time(state);
+
+        // The solution's second is not used for the stamps -- it is only as
+        // current as the serial link that carried it, and that is not something
+        // the receiver can be assumed to guarantee. It is kept as the witness
+        // that the clock the PPS timestamps come from is at the right absolute
+        // second, and the distance between them is published rather than judged:
+        // how much of it to accept is the operator's call, not a threshold
+        // invented here.
+        double diff;
+        if (state == SAMPLE_CLOCK_OK && gps_sec_week_diff(sol_sec, t_rx, &diff)) {
+            clk.gps_time_diff = diff;
+            clk.gps_time_diff_valid = true;
+        }
+        else {
+            clk.gps_time_diff_valid = false;
+        }
+
+        if (state == SAMPLE_CLOCK_OK) {
+            prev_seq = after.seq;
+            prev_sec = t_rx;
+            have_prev = true;
+
+            if (have_interval)
+                clock_correction(t_rx, ticks, edge_tick);
+        }
+        else {
+            // Re-baseline, so one unusable second costs one second rather than
+            // poisoning every later comparison.
+            have_prev = false;
+        }
 
         TaskSleepSec(1);
     }
@@ -270,17 +354,31 @@ static void gps_callback(struct gps_data_t* gpsdata) {
             gps.StatDay = gps_day_in_week(d, leap_sec);
             gps.StatDaySec = gps_sec_in_day(d, leap_sec);
 
-            // Leave the clock correction waiting on a solution whose second cannot
-            // be named, rather than stamping samples against one of the wrong grid.
-            if (gps.StatWeekSec >= 0.0)
-                t_rx = gps.StatWeekSec;
+            // The IQ stamps used to be measured from this second. They are
+            // measured from the kernel's timestamp of the PPS edge now
+            // (pps_task below), because a solution second is only as current as
+            // the serial link that carried it, and on a receiver that cannot
+            // carry its own sentences it arrives seconds late. What is kept here
+            // is the page's own answer and the witness pps_task compares with.
+        }
+        else {
+            // A report with no time in it is not a solution at the start of the
+            // GPS week. -1 is what the gps_time.h helpers already mean by that,
+            // and it is what stops the stamp's witness comparing against a zero.
+            gps.StatWeekSec = -1.0;
         }
 
-        // The offset the second above was actually named with, so the GPS page
-        // shows what the stamps use rather than whether this receiver happens to
-        // broadcast it. Zero only when there was no usable time at all.
+        // The offset the solution's second was named with, so the GPS page shows
+        // what named it rather than whether this receiver happens to broadcast
+        // one. Zero only when there was no usable time at all.
         gps.delta_tLS = (leap_sec > 0) ? leap_sec : 0;
         gps.tLS_valid = leap_sec > 0;
+
+        // And separately what the receiver itself said, which is what the stamps
+        // are allowed to prefer: the offset for the second they name is looked up
+        // per edge, and a value taken from a solution that is seconds away can
+        // belong to the other side of a leap insertion.
+        gps.leap_sec_reported = gps_handle.leap_seconds;
     }
 
     if (LATLON_SET == (LATLON_SET & gps_handle.set)) {

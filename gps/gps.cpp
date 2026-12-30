@@ -6,6 +6,7 @@
 #include "gps_.h"
 #include "clk.h"
 #include "sample_clock.h"
+#include "gps_time.h"
 
 #include <gps.h>
 #include <math.h>
@@ -196,20 +197,27 @@ static void gps_callback(struct gps_data_t* gpsdata) {
     if (TIME_SET == (TIME_SET & gps_handle.set)) {
         double d = gps_handle.fix.time.tv_sec;
         if (d != 0) {
-            gps.StatDay = d / (60 * 60 * 24);
-            if (gps.StatDay < 0 || gps.StatDay >= 7) {
-                gps.StatDay = -1;
-            }
-            gps.StatDaySec = d - (60 * 60 * 24) * gps.StatDay;
-            gps.StatWeekSec = d;
-
+            // gpsd counts seconds from the Unix epoch, and the receiver counts
+            // them from the GPS one, on a week that starts on a different day.
+            // The DX schedule lookup wants the UTC time of day, which gpsd's own
+            // seconds give directly, so it keeps them; everything that names a
+            // place in the GPS week goes through gps_time.h instead.
             update_gps_info_before(((int)d / 60 / 60) % 24, ((int)d / 60) % 60);
 
-            t_rx = d;
+            gps.StatWeekSec = gps_sec_in_week(d, gps_handle.leap_seconds);
+            gps.StatDay = gps_day_in_week(d, gps_handle.leap_seconds);
+            gps.StatDaySec = gps_sec_in_day(d, gps_handle.leap_seconds);
+
+            // Leave the clock correction waiting on a solution whose second cannot
+            // be named, rather than stamping samples against one of the wrong grid.
+            if (gps.StatWeekSec >= 0.0)
+                t_rx = gps.StatWeekSec;
         }
 
-        gps.tLS_valid = true;
+        // Until gpsd decodes the leap offset the second above is UTC-based, which
+        // is a known tens-of-seconds error; say so instead of reporting no offset.
         gps.delta_tLS = gps_handle.leap_seconds;
+        gps.tLS_valid = gps_handle.leap_seconds != 0;
     }
 
     if (LATLON_SET == (LATLON_SET & gps_handle.set)) {

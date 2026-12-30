@@ -131,6 +131,15 @@ add_test(NAME timing_ticks COMMAND test_timing_ticks)
 
 # the GPS stamp every sound-stream IQ packet carries (rx/iq_stamp.h): a TDoA
 # consumer reads only these fields, so their wire contract is worth pinning
+# the GPS second the receiver names on a sample (gps/gps_time.h): gpsd reports
+# Unix seconds, the PPS edges fall on the GPS week, and a stamp measured on the
+# wrong grid still looks perfectly spaced
+add_executable(test_gps_time
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_gps_time.cpp
+)
+target_include_directories(test_gps_time PRIVATE "${UPSTREAM_DIR}")
+add_test(NAME gps_time COMMAND test_gps_time)
+
 add_executable(test_iq_stamp
     ${CMAKE_CURRENT_SOURCE_DIR}/test_iq_stamp.cpp
 )

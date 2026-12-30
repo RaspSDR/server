@@ -129,6 +129,14 @@ add_executable(test_timing_ticks
 target_include_directories(test_timing_ticks PRIVATE ${KIWI_INCLUDE_DIRS})
 add_test(NAME timing_ticks COMMAND test_timing_ticks)
 
+# the GPS stamp every sound-stream IQ packet carries (rx/iq_stamp.h): a TDoA
+# consumer reads only these fields, so their wire contract is worth pinning
+add_executable(test_iq_stamp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_iq_stamp.cpp
+)
+target_include_directories(test_iq_stamp PRIVATE "${UPSTREAM_DIR}")
+add_test(NAME iq_stamp COMMAND test_iq_stamp)
+
 add_executable(test_fst4w_reporter ${CMAKE_CURRENT_SOURCE_DIR}/test_fst4w_reporter.cpp
     "${UPSTREAM_DIR}/extensions/FT8/FST4WReporter.cpp")
 target_include_directories(test_fst4w_reporter PRIVATE

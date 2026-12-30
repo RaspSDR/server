@@ -22,6 +22,7 @@ Boston, MA  02110-1301, USA.
 #include "config.h"
 #include "kiwi.h"
 #include "mode.h"
+#include "iq_stamp.h"
 #include "printf.h"
 #include "rx.h"
 #include "rx_util.h"
@@ -663,17 +664,15 @@ void c2s_sound(void* param) {
 
             // FIXME: could this block be moved outside the loop since it only effects the header?
             if (stamped) {
-                s->out_pkt_iq.h.gpssec = u4_t(gps_tsp->last_gpssec);
-                s->out_pkt_iq.h.gpsnsec = gps_tsp->init ? u4_t(1e9 * (gps_tsp->last_gpssec - s->out_pkt_iq.h.gpssec)) : 0;
                 // real_printf("__GPS__ gpssec=%.9f diff=%.9f\n",  gps_tsp->gpssec, gps_tsp->gpssec - gps_tsp->last_gpssec);
-                // How far the block's timestamp is from the last GPS solution. A
-                // block in the pipeline sits behind the edge that solution names,
-                // so the difference is normally a small negative number; it is the
-                // distance either way that says how stale the position is, not the
-                // sign, and a negative value would not fit the byte the client
-                // reads it from.
-                const double dt_to_pos_sol = fabs(gps_tsp->last_gpssec - clk.gps_secs);
-                s->out_pkt_iq.h.last_gps_solution = gps_tsp->init ? u1_t(std::min((double)254.0, dt_to_pos_sol)) : 0;
+                // The header names the second of the previous packet, because the
+                // audio the client is hearing is a block behind the one just
+                // computed. How the three fields are derived from it, including
+                // what an unusable second means, is rx/iq_stamp.h.
+                iq_stamp_t stamp = iq_stamp_header(gps_tsp->last_gpssec, clk.gps_secs, !gps_tsp->init);
+                s->out_pkt_iq.h.gpssec = stamp.gpssec;
+                s->out_pkt_iq.h.gpsnsec = stamp.gpsnsec;
+                s->out_pkt_iq.h.last_gps_solution = stamp.last_gps_solution;
             }
             else {
                 // No sample clock stamp for this block: say so instead of
@@ -683,7 +682,7 @@ void c2s_sound(void* param) {
                 // to the connection at all.
                 s->out_pkt_iq.h.gpssec = 0;
                 s->out_pkt_iq.h.gpsnsec = 0;
-                s->out_pkt_iq.h.last_gps_solution = 255;
+                s->out_pkt_iq.h.last_gps_solution = IQ_STAMP_NO_SOLUTION;
             }
             if (!gps_tsp->init) gps_tsp->init = true;
             s->out_pkt_iq.h.dummy = 0;

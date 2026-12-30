@@ -1,0 +1,415 @@
+// The panel half of TDoA as the browser actually loads it: web/extensions/TDoA/TDoA.js.
+//
+// The other TDoA tests cover the arithmetic (tdoa_dsp), the stamps (tdoa_stamps),
+// the connections (tdoa_collect) and the start gate (tdoa_panel). None of them
+// covers the file that glues them into a page: what the server has to say before
+// the controls can be built, which modules get fetched to build them, what an
+// operator sees for a number that was never measured, what happens to someone
+// else's sound channel when the panel is closed, and that every string arriving
+// over the wire is escaped before it reaches innerHTML. Those are the parts that
+// fail silently -- a mistyped module name or a dropped 'ready' leaves a panel that
+// looks fine and never runs.
+//
+// The four modules are loaded here for real, so the panel object TDoA.js drives is
+// the one that ships; only the page (w3_*, ext_*, kiwi_load_js_dir, the DOM) is
+// faked. No network is touched.
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const DIR = path.join(__dirname, '../web/extensions/TDoA');
+const MODULES = ['tdoa_dsp.js', 'tdoa_stamps.js', 'tdoa_collect.js', 'tdoa_panel.js'];
+
+const cases = [];
+function test(name, fn) { cases.push([name, fn]); }
+
+// ---- the page the panel thinks it is running in ----
+
+function page() {
+    const els = new Map();
+    const log = { js_load: [], panel_shown: [], controls_wh: [], ext_switch: [], console: [] };
+
+    // w3_el() in web/kiwi/w3_util.js resolves a field by trying the name as given,
+    // then with 'id-' added, then with the cfg. prefix added. w3_input() names its
+    // element 'id-' + the path, dots and all. Kept faithful here because that is
+    // how a panel finds the fields it created: an id built by hand from a dotted
+    // path names nothing.
+    const add_id = p => (p === '' || p === 'body') ? p : (p.startsWith('id-') ? p : 'id-' + p);
+    const add_toplevel = p => (!p.startsWith('cfg.') && !p.startsWith('adm.')) ? 'cfg.' + p : p;
+
+    function lookup(name) {
+        if (!name) return null;
+        for (const cand of [name, add_id(name), add_toplevel(name), add_id(add_toplevel(name))])
+            if (els.has(cand)) return els.get(cand);
+        return null;
+    }
+
+    function make(id) {
+        const e = { id, value: '', innerHTML: '' };
+        els.set(id, e);
+        return e;
+    }
+
+    // a leading 'id-...' token in a psa is an element, the same way w3_div() makes one
+    function declare(psa) {
+        for (const token of String(psa || '').split(/[\s|]+/))
+            if (token.startsWith('id-') && !els.has(token))
+                make(token);
+    }
+
+    // the w3_* builders only have to produce text the assertions can read
+    const flat = a => Array.isArray(a)? a.map(flat).join('') : (typeof a == 'string'? a : '');
+    const text = args => args.map(flat).join('');
+    const ctx = vm.createContext({
+        Math, Date, JSON, Promise, Error, isFinite, isNaN, parseInt, parseFloat, String, Number,
+        setTimeout, clearTimeout, setInterval, clearInterval, Buffer,
+
+        window: { location: { protocol: 'http:', host: 'bench.local:8073' } },
+
+        console: { log: s => log.console.push(s) },
+
+        w3_el: id => (typeof id == 'string' ? lookup(id) : id),
+        w3_div: (psa, ...a) => { declare(psa); return `<div class="${psa}">${text(a)}</div>`; },
+        w3_inline: (psa, ...a) => { declare(psa); return `<span class="${psa}">${text(a)}</span>`; },
+        w3_table: (psa, ...a) => { declare(psa); return `<table class="${psa}">${text(a)}</table>`; },
+        w3_table_heads: (psa, ...a) => `<thead>${a.map(flat).join('|')}</thead>`,
+        w3_table_body: (psa, ...a) => `<tbody>${text(a)}</tbody>`,
+        w3_table_row: (psa, ...a) => `<tr>${text(a)}</tr>`,
+        w3_table_cells: (psa, ...a) => `<td>${a.map(flat).join('</td><td>')}</td>`,
+        w3_col_percent: (psa, ...a) => text(a),
+        w3_input: (psa, label, p, val, cb, placeholder) => {
+            const id = add_id(p);
+            make(id);
+            return `<input id="${id}" label="${label}" placeholder="${placeholder}">`;
+        },
+        w3_button: (psa, label, cb) => `<button cb="${cb}">${label}</button>`,
+
+        ext_switch_to_client: (name, first_time, cb) => { log.ext_switch.push([name, first_time, cb]); return true; },
+        ext_panel_show: (controls, data, cb, hide_cb) => log.panel_shown.push({ controls, data, hide_cb }),
+        ext_set_controls_width_height: (w, h) => log.controls_wh.push([w, h]),
+        ext_get_freq_kHz: () => 7750,
+        time_display_html: name => `<time>${name}</time>`,
+        time_display_setup: () => {},
+
+        // the real converters from web/kiwi/kiwi_util.js, over bytes
+        arrayBufferToString: buf => Buffer.from(buf).toString('latin1'),
+        arrayBufferToStringLen: (buf, len) => Buffer.from(buf).toString('latin1').slice(0, len),
+
+        kiwi_load_js_dir: (dir, files, cb) => {
+            log.js_load.push({ dir, files: files.slice(), cb });
+            if (cb)
+                ctx[cb]();
+            return true;
+        }
+    });
+
+    for (const f of MODULES)
+        vm.runInContext(fs.readFileSync(path.join(DIR, f), 'utf8'), ctx, { filename: f });
+    vm.runInContext(fs.readFileSync(path.join(DIR, 'TDoA.js'), 'utf8'), ctx, { filename: 'TDoA.js' });
+
+    ctx.__els = els;
+    ctx.__log = log;
+    ctx.__set = function(path, value) { const e = lookup(path) || make(add_id(path)); e.value = value; };
+    ctx.__html = id => { const e = lookup(id); return e ? e.innerHTML : null; };
+    ctx.__field = path => { const e = lookup(path); return e ? e.value : null; };
+    ctx.__msg = s => ctx.TDoA_recv(Buffer.from(s, 'latin1'));
+    return ctx;
+}
+
+// open the panel the way the server does: description first, then "ready"
+function open_panel(p, description) {
+    if (description)
+        p.__msg('EXT ' + description);
+    p.__msg('EXT ready');
+}
+
+// ---- the server -> client half ----
+
+test('the panel is wired to its receive handler', () => {
+    const p = page();
+    p.TDoA_main();
+    assert.strictEqual(p.__log.ext_switch.length, 1);
+    const [name, first_time, cb] = p.__log.ext_switch[0];
+    assert.strictEqual(name, 'TDoA');
+    assert.strictEqual(first_time, true);
+    assert.strictEqual(cb, p.TDoA_recv, 'the handler named at registration is the one that parses the description');
+});
+
+test('"ready" loads exactly the modules the panel calls', () => {
+    const p = page();
+    open_panel(p, 'lat=47.1 lon=8.2 gps=9');
+    assert.strictEqual(p.__log.js_load.length, 1);
+    const load = p.__log.js_load[0];
+    assert.strictEqual(load.dir, 'extensions/TDoA/');
+    assert.deepEqual(load.files, MODULES);
+    assert.strictEqual(load.cb, 'tdoa_controls_setup');
+    // the callback is what builds the controls, so a wrong name means a blank panel
+    assert.ok(p.__log.panel_shown.length === 1, 'controls were not built by the load callback');
+});
+
+test('every module the panel lists exists in the extension directory', () => {
+    const p = page();
+    for (const f of p.tdoa.modules)
+        assert.ok(fs.existsSync(path.join(DIR, f)), `web/extensions/TDoA/${f} is missing`);
+    assert.deepEqual(p.tdoa.modules, MODULES);
+});
+
+test('the description may arrive in any order, and is only acted on at ready', () => {
+    const p = page();
+    p.__msg('EXT gps=12');
+    p.__msg('EXT lat=46.5');
+    p.__msg('EXT nonsense=1');		// unknown names are logged, not fatal
+    assert.strictEqual(p.tdoa.panel, null, 'the controls were built before the description finished');
+    assert.deepStrictEqual(p.__log.js_load, []);
+    p.__msg('EXT lon=9.5 ready');
+    assert.strictEqual(p.tdoa.local.lat, 46.5);
+    assert.strictEqual(p.tdoa.local.lon, 9.5);
+    assert.strictEqual(p.tdoa.local.gps, 12);
+    assert.ok(p.__log.console.some(s => /UNKNOWN CMD nonsense/.test(s)), p.__log.console.join('\n'));
+});
+
+test('binary frames on the extension socket are ignored', () => {
+    const p = page();
+    open_panel(p, 'lat=47 lon=8 gps=9');
+    const rows = p.tdoa.panel.rows.length;
+    p.__msg('DAT' + '\x00\x01\x02\x03');
+    assert.strictEqual(p.tdoa.panel.rows.length, rows);
+    assert.strictEqual(p.tdoa.note, '');
+});
+
+test('this receiver joins the list at the position its own server reported', () => {
+    const p = page();
+    open_panel(p, 'lat=47.12345 lon=8.98765 gps=14');
+    const rows = p.tdoa.panel.rows;
+    assert.strictEqual(rows.length, 1);
+    assert.strictEqual(rows[0].origin, 'http://bench.local:8073');
+    assert.strictEqual(rows[0].freq_khz, 7750);
+    assert.strictEqual(rows[0].lat, 47.12345);
+    assert.strictEqual(rows[0].error, null, JSON.stringify(rows[0]));
+});
+
+test('a receiver that reported no position says so instead of adding a blank row', () => {
+    const p = page();
+    open_panel(p, 'gps=0');
+    const rows = p.tdoa.panel.rows;
+    assert.strictEqual(rows.length, 1);
+    assert.ok(rows[0].error, 'the row was accepted without a position');
+    assert.match(rows[0].error, /position/);
+    assert.ok(/position/.test(p.tdoa.note), p.tdoa.note);
+});
+
+test('re-opening the panel keeps the measurement and does not refetch', () => {
+    const p = page();
+    open_panel(p, 'lat=47 lon=8 gps=9');
+    p.tdoa.report = { ok: true, lat: 47.2, lon: 8.3, stations: 3 };
+    p.__msg('EXT ready');
+    assert.strictEqual(p.__log.js_load.length, 1, 'the modules were fetched twice');
+    assert.deepStrictEqual(p.tdoa.report, { ok: true, lat: 47.2, lon: 8.3, stations: 3 });
+});
+
+// ---- the operator's rows ----
+
+test('an added row is kept, and a bad row says which part is wrong', () => {
+    const p = page();
+    open_panel(p, 'lat=47 lon=8 gps=9');
+    p.__set('tdoa.input.origin', 'http://other.local:8073');
+    p.__set('tdoa.input.khz', '14200');
+    p.__set('tdoa.input.lat', '47.9');
+    p.__set('tdoa.input.lon', '8.4');
+    p.__set('tdoa.input.name', 'Hillcrest');
+    p.tdoa_add_station_cb();
+    assert.strictEqual(p.tdoa.panel.rows.length, 2);
+    assert.strictEqual(p.__field('tdoa.input.origin'), '', 'a good row left the fields to retype');
+    assert.strictEqual(p.tdoa.note, '');
+
+    p.__set('tdoa.input.origin', 'ftp://other.local:8073');
+    p.__set('tdoa.input.lat', '47.9');
+    p.__set('tdoa.input.lon', '8.4');
+    p.tdoa_add_station_cb();
+    assert.strictEqual(p.tdoa.panel.rows.length, 3, 'a rejected row was dropped instead of shown');
+    assert.ok(/ftp:\/\/other.local:8073/.test(p.tdoa.note), p.tdoa.note);
+    assert.strictEqual(p.__field('tdoa.input.lat'), '47.9', 'a rejected row cleared what was typed');
+});
+
+test('this receiver cannot be listed twice', () => {
+    const p = page();
+    open_panel(p, 'lat=47 lon=8 gps=9');
+    p.tdoa_add_local_cb();
+    const rows = p.tdoa.panel.rows;
+    assert.strictEqual(rows.length, 2);
+    assert.ok(/already in the list/.test(rows[1].error), rows[1].error);
+    assert.match(p.tdoa.note, /already in the list/);
+});
+
+test('the cost in other people\'s channels is said before any of them is opened', () => {
+    const p = page();
+    open_panel(p, 'lat=47 lon=8 gps=9');
+    assert.match(p.tdoa_cost_html(0, 4), /a station list of at least three/);
+    assert.match(p.tdoa_cost_html(1, 4), /opens 1 sound stream/);
+    const cost = p.tdoa_cost_html(3, 4);
+    assert.match(cost, /opens 3 sound streams/);
+    assert.match(cost, /this one included/);
+    assert.ok(cost.includes(String(p.tdoa.collect_s)), 'the length of the hold is not in the cost');
+});
+
+// ---- starting, stopping, closing ----
+
+test('Start is refused while the list is short, and nothing is opened', () => {
+    const p = page();
+    open_panel(p, 'lat=47 lon=8 gps=9');
+    let started = 0;
+    p.tdoa.panel.start = () => { started++; return Promise.resolve({ ok: true }); };
+    p.tdoa_start_cb();
+    assert.strictEqual(started, 0);
+    assert.strictEqual(p.tdoa.running, false);
+    assert.match(p.tdoa.note, /at least 3 receivers/);
+    assert.strictEqual(p.tdoa.report, null);
+});
+
+test('a second click on Start cannot spend the channels twice', () => {
+    const p = page();
+    open_panel(p, 'lat=47 lon=8 gps=9');
+    let started = 0, stops = 0;
+    p.tdoa.panel.start = () => { started++; return new Promise(() => {}); };
+    p.tdoa.panel.stop = () => { stops++; };
+    p.tdoa.panel.can_start = () => null;
+    p.tdoa.panel.valid = () => [1, 2, 3];
+    p.tdoa_start_cb();
+    p.tdoa_start_cb();
+    assert.strictEqual(p.tdoa.running, true);
+    assert.strictEqual(started, 1, 'a double click opened a second set of channels');
+    p.tdoa_stop_cb();
+    assert.strictEqual(stops, 1);
+    p.tdoa.running = false;
+    p.tdoa_stop_cb();
+    assert.strictEqual(stops, 1, 'stop while not running reached the sockets again');
+    p.tdoa_progress_stop();
+});
+
+test('closing the panel closes the streams it opened on other receivers', () => {
+    const p = page();
+    open_panel(p, 'lat=47 lon=8 gps=9');
+    let stops = 0;
+    p.tdoa.panel.stop = () => { stops++; };
+    p.tdoa.running = true;
+    p.tdoa_hide_cb();
+    assert.strictEqual(stops, 1);
+    assert.strictEqual(p.tdoa.running, false);
+    assert.match(p.tdoa.note, /closed/);
+
+    // and the hide callback is the one handed to the panel, by the name the page resolves
+    assert.strictEqual(p.__log.panel_shown[0].hide_cb, 'tdoa_hide_cb');
+    assert.strictEqual(typeof p.tdoa_hide_cb, 'function');
+});
+
+test('Clear removes the report but leaves the station list alone', () => {
+    const p = page();
+    open_panel(p, 'lat=47 lon=8 gps=9');
+    p.tdoa.report = { ok: false, stage: 'group', reason: 'sample rates differ' };
+    const rows = p.tdoa.panel.rows.length;
+    p.tdoa_clear_cb();
+    assert.strictEqual(p.tdoa.report, null);
+    assert.strictEqual(p.tdoa.panel.rows.length, rows);
+});
+
+// ---- what a report looks like ----
+
+test('text from a stranger\'s receiver never reaches the page unescaped', () => {
+    const p = page();
+    const html = p.tdoa_stations_html([{
+        name: '<img src=x onerror=alert(1)>', origin: 'http://a:8073', state: 'refused',
+        reason: 'tdoa_ch says <script>alert(1)</script>', seconds: 3.5, packets: 10,
+        seq_lost: 0, retunes: 0, evicted: 0, bad: 0, rate: 12000
+    }]);
+    assert.ok(!/<img|<script/.test(html), html);
+    assert.ok(/&lt;img/.test(html) && /&lt;script/.test(html), html);
+    // the state and the reason are still readable, escaping is not redaction
+    assert.ok(/refused/.test(html) && /tdoa_ch says/.test(html), html);
+});
+
+test('a typed-in name in the rows is escaped the same way', () => {
+    const p = page();
+    const html = p.tdoa_rows_html([{ id: 1, origin: 'http://a:8073', freq_khz: 7750, lat: 47, lon: 8,
+                                     error: 'bad "lat" <value>' }]);
+    assert.ok(!/<value/.test(html), html);
+    assert.ok(/&quot;lat&quot;/.test(html) && /&lt;value&gt;/.test(html), html);
+});
+
+test('a number that was never measured is not shown as zero', () => {
+    const p = page();
+    for (const missing of [null, undefined, NaN, 'nonsense'])
+        assert.match(p.tdoa_num(missing, 2), /not measured/, String(missing));
+    assert.strictEqual(p.tdoa_num(1234.5678, 2), '1234.57');
+    assert.match(p.tdoa_int(undefined), /^-$/);
+});
+
+test('a fit carries its error bars, and a refused fit carries its reason', () => {
+    const p = page();
+    const refused = p.tdoa_fix_html({ ok: false, stage: 'group', reason: 'sample rates differ', pairs: [] });
+    assert.match(refused, /no position: group -- sample rates differ/);
+
+    const fit = p.tdoa_fix_html({
+        ok: true, lat: 47.12345, lon: 8.98765, stations: 3, used: 3, windows: 41,
+        chi2_ndf: 1.8, ndf: 4, degenerate: true, ambiguous: false, notes: ['station X position typed'],
+        receivers: [{ name: 'A' }, { name: 'B' }], distance_km: [12.5],
+        residual_ns: [40.2, -17.8, NaN], pairs: []
+    });
+    assert.match(fit, /47\.12345, 8\.98765/);
+    assert.match(fit, /chi2\/ndf 1\.80 over 4 degrees of freedom/);
+    assert.match(fit, /degenerate geometry/);
+    assert.match(fit, /station X position typed/);
+    assert.match(fit, /not measured/, 'a missing residual must not read as zero');
+    assert.ok(!/no reason to doubt/.test(fit), 'a flagged fit was reported as clean');
+});
+
+test('a pair that was left out of the fit says why', () => {
+    const p = page();
+    const html = p.tdoa_pairs_html([
+        { name: 'A-B', usable: true, why: null, windows: 12, used: 11, mean_s: -6.1e-6, spread_s: 2e-7, ambiguous: true, note: '' },
+        { name: 'A-C', usable: false, why: 'station C produced no samples', windows: 0, used: 0,
+          mean_s: NaN, spread_s: NaN, ambiguous: false, note: 'silent' }
+    ]);
+    assert.match(html, /two populations/);
+    assert.match(html, /station C produced no samples/);
+    assert.match(html, /-0\.0061 ms/);
+    assert.match(html, /0\.200 µs/);
+    assert.match(html, /not measured/);
+});
+
+test('the report and the rows are written into the panel, not returned to a console', () => {
+    const p = page();
+    open_panel(p, 'lat=47 lon=8 gps=9');
+    // the shape p.report() returns (tdoa_panel.js): fix, stations, span
+    p.tdoa.report = {
+        ok: false, stage: 'fix', reason: 'no lag windows',
+        fix: { ok: false, stage: 'pair', reason: 'no lag windows', lat: NaN, lon: NaN, pairs: [] },
+        stations: [{ name: 'bench.local', origin: 'http://bench.local:8073', state: 'streaming',
+                     reason: null, seconds: 30, packets: 300, seq_lost: 0, retunes: 0,
+                     evicted: 0, bad: 0, rate: 12000 }],
+        span: { overlap_s: 28.4 }
+    };
+    p.tdoa_render();
+    const body = p.__html('id-tdoa-data-body');
+    assert.match(body, /no lag windows/);
+    assert.match(body, /28\.40 s/);
+    assert.match(body, /bench\.local/);
+    assert.match(p.__html('id-tdoa-rows-body'), /bench\.local:8073/);
+    assert.match(p.__html('id-tdoa-cost'), /opens 1 sound stream/);
+});
+
+(async () => {
+    let failed = 0;
+    for (const [name, fn] of cases) {
+        try {
+            await fn();
+            console.log(`ok   ${name}`);
+        } catch (ex) {
+            failed++;
+            console.log(`FAIL ${name}\n     ${ex.message}`);
+        }
+    }
+    console.log(`\n${failed ? 'FAILED' : 'all'} ${cases.length} TDoA panel-page cases ${failed ? 'with ' + failed + ' failures' : 'passed'}`);
+    process.exit(failed ? 1 : 0);
+})();

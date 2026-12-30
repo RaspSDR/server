@@ -1298,8 +1298,9 @@ function fetchJson(url) {
         // is the refusal -- a receiver that is not stamping has to be turned away with
         // its own reason, without a socket being opened on it.
         const tdoaPanelSources = [];
-        for (const file of ['extensions/TDoA/tdoa_dsp.js', 'extensions/TDoA/tdoa_stamps.js',
-                            'extensions/TDoA/tdoa_collect.js', 'extensions/TDoA/tdoa_panel.js']) {
+        for (const file of ['extensions/TDoA/TDoA.js', 'extensions/TDoA/tdoa_dsp.js',
+                            'extensions/TDoA/tdoa_stamps.js', 'extensions/TDoA/tdoa_collect.js',
+                            'extensions/TDoA/tdoa_panel.js']) {
             const response = await fetchAsset(`/${file}`);
             tdoaPanelSources.push({ file, statusCode: response.statusCode, body: response.body.toString('utf8') });
         }
@@ -1311,6 +1312,17 @@ function fetchJson(url) {
                 // which is how the extension would load them
                 (0, eval)(sources.map(s => s.body).join('\n'));
                 out.browser_runs = (typeof tdoa_group == 'function' && typeof tdoa_collect_run == 'function');
+                // the panel page itself: ext.js loads TDoA.js and nothing else in this
+                // directory, so the file that has to pull in the four modules is the
+                // one being served, and its controls are the operator's only way in
+                out.panel_page = {
+                    main: typeof TDoA_main == 'function',
+                    controls: typeof tdoa_controls_setup == 'function',
+                    hide: typeof tdoa_hide_cb == 'function',
+                    recv: typeof TDoA_recv == 'function',
+                    modules: (typeof tdoa == 'object' && Array.isArray(tdoa.modules))? tdoa.modules.slice() : null,
+                    ext_name: (typeof tdoa == 'object')? tdoa.ext_name : null
+                };
                 const group = tdoa_group({
                     page_scheme: window.location.protocol,
                     now: () => Date.now(),
@@ -2771,7 +2783,13 @@ function fetchJson(url) {
         if (!drmThemeAssets.lightCloseIcon || !drmThemeAssets.themedScheduleMarker)
             throw new Error(`invalid DRM theme assets: ${JSON.stringify(drmThemeAssets)}`);
         if (tdoaPanelAssets.served.some(([file, status]) => status !== 200) ||
-            tdoaPanelAssets.served.length !== 4 ||
+            tdoaPanelAssets.served.length !== 5 ||
+            !tdoaPanelAssets.panel_page ||
+            !tdoaPanelAssets.panel_page.main || !tdoaPanelAssets.panel_page.controls ||
+            !tdoaPanelAssets.panel_page.hide || !tdoaPanelAssets.panel_page.recv ||
+            tdoaPanelAssets.panel_page.ext_name !== 'TDoA' ||
+            JSON.stringify(tdoaPanelAssets.panel_page.modules) !==
+                JSON.stringify(['tdoa_dsp.js', 'tdoa_stamps.js', 'tdoa_collect.js', 'tdoa_panel.js']) ||
             !tdoaPanelAssets.browser_runs || !tdoaPanelAssets.panel_runs ||
             tdoaPanelAssets.sockets !== 0 ||
             tdoaPanelAssets.state !== 'refused' || !/no anchor/.test(tdoaPanelAssets.reason || '') ||

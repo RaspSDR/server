@@ -319,9 +319,11 @@ browser harness would reach only by chance.
 
 `tests/receiver_device_check.js` is the check that needs a physical receiver.
 It reads `/status`, opens browser sessions against the receiver, switches one of
-them to IQ mode and decodes the GPS stamp from the sound-stream packets, then
-listens with several sessions at once. It changes no setting and refuses to run
-while users are connected:
+them to IQ mode and decodes the GPS stamp from the sound-stream packets, samples
+one channel with the TDoA panel's own collector (`tdoa_collect.js` loaded into a
+page on the receiver; `--tdoa-freq`, `--tdoa-seconds`) and checks the collected
+stamps pass the panel's own axis check, then listens with several sessions at
+once. It changes no setting and refuses to run while users are connected:
 
 ```sh
 WEBSDR_DEVICE_URL=http://web-888.local:8073/ npm run test:device
@@ -582,12 +584,21 @@ The Vivado design and the kernel driver live in the parent image repository
   cannot tell from the packets themselves that they measure nothing.
   `tools/test-native-browser.sh` checks the harness reports `-1`, and
   `tests/receiver_device_check.js` checks the two agree on real hardware.
-- TDoA is deliberately absent from the `EXTENSIONS` list (`CMakeLists.txt`):
-  `web/extensions/TDoA` is the upstream client, `extensions/TDoA/tdoa.cpp` is the
-  matching upstream stub that does not compile against this tree's `gps_t`, and the
-  service `tdoa.server` names is not part of this repository. Making the receiver a
-  correct TDoA *data source* is this tree's job and is done (stamps, reasons,
-  `tdoa_ch`); do not enable the panel without a service to point it at.
+- TDoA is in the `EXTENSIONS` list (`CMakeLists.txt`), and the measurement is in
+  the browser: `web/extensions/TDoA/tdoa_*.js` opens one sound stream per station,
+  correlates the GPS stamps and solves for the transmitter. `extensions/TDoA/tdoa.cpp`
+  is not a service and must not become one: it answers `SET ext_server_init` with
+  this receiver's own position (`gps.sgnLat/sgnLon` under `gps_lock`, plus
+  `gps.sats_used`) as plain `lat=`/`lon=` numbers, and says nothing when there is
+  no fix, because a station planted at (0, 0) is a place in the Gulf of Guinea that
+  drags every fit toward it. The upstream remote-service client and the
+  `tdoa.server`/`tdoa.server_url` config are gone; whether a station can be sampled
+  at all is decided by the sample clock, which only the HF bitstream carries an
+  anchor for, so a receiver that is not stamping publishes `tdoa_ch=-1` and the
+  panel refuses it in the receiver's own words. A sampler connection is recognised
+  by `iq_stamp_tdoa_ident()` (name beginning `TDoA`: `TDoA_service` for an external
+  sampler, `TDoA-panel` for the panel), which is what makes `tdoa_nchans` bind on
+  it and makes it count in the owner's TDoA user number.
 - The 1PPS the FPGA produces also goes to the kernel PPS subsystem, so
   `/sys/class/pps/pps0/assert` (and `/dev/pps0`, which is gpsd's) holds the last
   edge's time and a per-edge count. That is the second the IQ stamps are named
@@ -651,6 +662,15 @@ The Vivado design and the kernel driver live in the parent image repository
   a matching CTest case.
 - When adding an extension, update the `EXTENSIONS` list in `CMakeLists.txt`
   and add matching browser assets under `web/extensions/` when required.
+- An entry in `EXTENSIONS` also makes `admin.html` load
+  `web/extensions/<name>/<name>.js` and `.css` and then call `<name>_config_html()`
+  (`extint_list_js()` and `extint_load_extension_configs()` in `extensions/ext.cpp`).
+  An extension that defines no `<name>_config_html()` gives its owner no section for
+  it: neither the "User enabled?" switch `ext_config_html()` adds nor any setting its
+  server side reads. `w3_call()` ignores a missing function, so this fails silently.
+  Keep the configuration prefix the extension name lowercased: the extension menu
+  looks up `<name>.enable` by that spelling (`extint_select_menu()` in
+  `web/extensions/ext.js`).
 - When changing web assets, rebuild so the minified copies and embedded
   `edata_*.cpp` inputs are regenerated; never edit generated copies in
   `build/htdoc/`.

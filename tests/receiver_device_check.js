@@ -199,6 +199,21 @@ async function receiveSession(browser, freq_khz, collect_iq) {
     const gpsDiff = fields.sample_clock_gps_diff;
     console.log(`sample_clock=${sampleClock} sample_clock_gps=${sampleClockGps} gps_diff=${gpsDiff}`);
 
+    // What this receiver offers the TDoA service has to agree with the state above
+    // that it is a promise about. The service cross-correlates the stamps in the IQ
+    // packets, and it cannot tell a stamped stream from an unstamped one by looking
+    // at the packets: both look monotonic and both carry a plausible second. So a
+    // receiver that is not stamping has to say so where the service reads it, and
+    // support/stats.cpp refuses a service connection on the same rule.
+    const tdoaCh = Number(fields.tdoa_ch);
+    check(fields.tdoa_ch !== undefined && Number.isInteger(tdoaCh),
+        '/status carries tdoa_ch=', `value "${fields.tdoa_ch}"`);
+    const stampsUsable = sampleClock === 'locked' && sampleClockGps === 'locked';
+    check(stampsUsable ? tdoaCh >= 0 : tdoaCh === -1,
+        'tdoa_ch agrees with the sample clock state',
+        `sample_clock=${sampleClock} sample_clock_gps=${sampleClockGps} tdoa_ch=${fields.tdoa_ch}`);
+    console.log(`tdoa_ch=${fields.tdoa_ch} with sample_clock=${sampleClock}`);
+
     const claimsLocked = sampleClock === 'locked';
 
     // ---- 2. a client can receive, and the wire agrees with the claim ----

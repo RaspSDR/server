@@ -571,6 +571,22 @@ The Vivado design and the kernel driver live in the parent image repository
   It is published rather than judged, because how much lag to accept is the
   operator's call, and it is the only witness that the clock the PPS timestamps
   come from is at the right absolute second.
+  A fourth value, `tdoa_ch=`, is what the TDoA service samples by: the number of
+  channels the receiver offers, or `-1` for "do not sample me". `iq_stamp_tdoa_channels()`
+  in `rx/iq_stamp.h` derives it, and `support/stats.cpp` admits a connection whose
+  identity begins `TDoA_service` on the same call, so the offer and the admission
+  cannot disagree. It is -1 unless the admin `GPS_tstamp` switch is on and both
+  sample clock states are `locked`: a receiver that is not stamping must not offer
+  channels, because the service cross-correlates the stamps in the IQ packets and
+  cannot tell from the packets themselves that they measure nothing.
+  `tools/test-native-browser.sh` checks the harness reports `-1`, and
+  `tests/receiver_device_check.js` checks the two agree on real hardware.
+- TDoA is deliberately absent from the `EXTENSIONS` list (`CMakeLists.txt`):
+  `web/extensions/TDoA` is the upstream client, `extensions/TDoA/tdoa.cpp` is the
+  matching upstream stub that does not compile against this tree's `gps_t`, and the
+  service `tdoa.server` names is not part of this repository. Making the receiver a
+  correct TDoA *data source* is this tree's job and is done (stamps, reasons,
+  `tdoa_ch`); do not enable the panel without a service to point it at.
 - The 1PPS the FPGA produces also goes to the kernel PPS subsystem, so
   `/sys/class/pps/pps0/assert` (and `/dev/pps0`, which is gpsd's) holds the last
   edge's time and a per-edge count. That is the second the IQ stamps are named

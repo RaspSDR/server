@@ -94,6 +94,18 @@ if ! printf '%s\n' "$status_body" | grep -q '^sample_clock=no sample anchor in t
     exit 1
 fi
 
+# The TDoA offer has to agree with that answer. tdoa_ch is the number the TDoA
+# service samples by and the number this server enforces against a service
+# connection, and a receiver whose IQ stream carries no usable stamp must not
+# offer channels: the service cross-correlates stamps and cannot see that they
+# measure nothing. The fake receiver has no anchor, so it offers nothing.
+if ! printf '%s\n' "$status_body" | grep -q '^tdoa_ch=-1$'; then
+    echo "/status offers TDoA channels on a receiver that cannot stamp its IQ stream:"
+    printf '%s\n' "$status_body" | grep -E '^(sample_clock|sample_clock_gps|tdoa_ch)='
+    tail -200 "$log_file"
+    exit 1
+fi
+
 if ! WEBSDR_HARNESS_URL="http://127.0.0.1:$port/" \
     WEBSDR_UPDATE_FIXTURE_URL="http://127.0.0.1:$fixture_port/" \
     WEBSDR_UPDATE_ROOT=$fixture_root \

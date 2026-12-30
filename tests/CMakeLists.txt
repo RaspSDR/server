@@ -143,7 +143,8 @@ add_test(NAME gps_time COMMAND test_gps_time)
 add_executable(test_iq_stamp
     ${CMAKE_CURRENT_SOURCE_DIR}/test_iq_stamp.cpp
 )
-target_include_directories(test_iq_stamp PRIVATE "${UPSTREAM_DIR}")
+# the offer rule in the same header reads the sample clock state (init/sample_clock.h)
+target_include_directories(test_iq_stamp PRIVATE ${KIWI_INCLUDE_DIRS})
 add_test(NAME iq_stamp COMMAND test_iq_stamp)
 
 add_executable(test_fst4w_reporter ${CMAKE_CURRENT_SOURCE_DIR}/test_fst4w_reporter.cpp

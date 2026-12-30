@@ -37,6 +37,7 @@ Boston, MA  02110-1301, USA.
 #include "rx.h"
 #include "rx_server_ajax.h"
 #include "data_pump.h"
+#include "iq_stamp.h"
 #include "rx_util.h"
 #include "security.h"
 
@@ -691,9 +692,13 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
         // the avatar file is in the in-memory store, so it's not going to be changing after server start
         u4_t avatar_ctime = timer_server_build_unix_time();
 
-        int tdoa_ch = cfg_int("tdoa_nchans", NULL, CFG_OPTIONAL);
-        if (tdoa_ch == -1) tdoa_ch = rx_chans; // has never been set
-        if (!admcfg_bool("GPS_tstamp", NULL, CFG_REQUIRED)) tdoa_ch = -1;
+        // What the TDoA service decides with, and what support/stats.cpp enforces
+        // against a service connection: both answer from iq_stamp_tdoa_channels(),
+        // so the offer cannot be more generous than the stamps the stream carries.
+        int tdoa_ch = iq_stamp_tdoa_channels(
+            cfg_int("tdoa_nchans", NULL, CFG_OPTIONAL), rx_chans,
+            admcfg_bool("GPS_tstamp", NULL, CFG_REQUIRED),
+            sample_clock_state(), sample_clock_pps_state());
 
         bool has_24kHz = (snd_rate != SND_RATE_4CH);
         bool has_GPS = (clk.adc_gps_clk_corrections > 8);

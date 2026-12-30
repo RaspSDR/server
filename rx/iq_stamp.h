@@ -2,6 +2,7 @@
 
 #include "types.h"
 #include "gps/gps_time.h"
+#include "sample_clock.h"
 
 // The GPS stamp the server puts in each sound-stream IQ packet, as a TDoA
 // consumer reads it (snd_pkt_iq_t.h in rx/rx_sound.h).
@@ -81,4 +82,39 @@ static inline iq_stamp_t iq_stamp_header(double block_sec, double solution_age, 
     stamp.last_gps_solution = first_block ? 0 : (u1_t)age;
 
     return stamp;
+}
+
+// How many channels this receiver offers to be TDoA sampled, or -1 for "do not
+// sample me".
+//
+// The number is what the TDoA service decides with, and what this server enforces
+// against a connection that identifies itself as the service, so both places have
+// to answer from the same rule -- which is why it is here rather than open-coded
+// at each call site.
+//
+// `configured` is tdoa_nchans as the operator set it (-1 meaning "never set", i.e.
+// offer every channel), `gps_tstamp` is the admin switch that puts a GPS stamp on
+// the sound stream at all, and the two sample clock states are the live answer to
+// "are the samples on the GPS grid" and "can a GPS second be attached to them".
+//
+// The states are part of the rule because the offer is a promise about the data.
+// A receiver whose anchor is missing (the VHF bitstream has no room for it), or
+// whose PPS edge has stopped arriving, ships unstamped IQ: the packets are still
+// monotonic and still carry a plausible second, so a service that sampled one of
+// those channels during that window would cross-correlate timestamps that measure
+// nothing and would have no way to know. The config switch cannot see that state;
+// only the clock can. Advertising -1 for the length of an RX chain reset costs the
+// service one polling round, which is the correct price.
+static inline int iq_stamp_tdoa_channels(int configured, int rx_chans, bool gps_tstamp,
+        sample_clock_reason_t stamp_state, sample_clock_reason_t edge_state) {
+    if (!gps_tstamp)
+        return -1;
+
+    if (configured == -1)
+        configured = rx_chans;
+
+    if (stamp_state != SAMPLE_CLOCK_OK || edge_state != SAMPLE_CLOCK_OK)
+        return -1;
+
+    return configured;
 }

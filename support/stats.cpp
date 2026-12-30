@@ -22,6 +22,7 @@ Boston, MA  02110-1301, USA.
 #include "options.h"
 #include "kiwi.h"
 #include "rx.h"
+#include "iq_stamp.h"
 #include "rx_util.h"
 #include "mem.h"
 #include "misc.h"
@@ -391,11 +392,21 @@ static void called_every_second() {
         // This identification is typically sent right after initial connection is made.
 
         if (!c->kick && c->ident_user && kiwi_str_begins_with(c->ident_user, "TDoA_service")) {
-            int tdoa_ch = cfg_int("tdoa_nchans", NULL, CFG_REQUIRED);
-            if (tdoa_ch == -1) tdoa_ch = rx_chans; // has never been set
+            // The same rule /status publishes, so a service that read "12
+            // channels here" a moment ago is not then handed unstamped IQ. The
+            // -1 it gets back means "this receiver is not sampling for TDoA right
+            // now", which is also what the limit comparison below turns into a
+            // refusal of this connection.
+            int tdoa_ch = iq_stamp_tdoa_channels(
+                cfg_int("tdoa_nchans", NULL, CFG_REQUIRED), rx_chans,
+                admcfg_bool("GPS_tstamp", NULL, CFG_REQUIRED),
+                sample_clock_state(), sample_clock_pps_state());
             int tdoa_users = rx_count_server_conns(TDOA_USERS);
             cprintf(c, "TDoA_service tdoa_users=%d >? tdoa_ch=%d %s\n", tdoa_users, tdoa_ch, (tdoa_users > tdoa_ch) ? "T(DENY)" : "F(OKAY)");
             if (tdoa_users > tdoa_ch) {
+                clprintf(c, "TDoA_service was denied connection: %s (%s) %s \"%s\"\n",
+                    (tdoa_ch == -1) ? "the IQ stream is not currently stamped" : "the TDoA channel limit is reached",
+                    sample_clock_reason_name(sample_clock_state()), c->remote_ip, c->ident_user);
                 send_msg(c, SM_NO_DEBUG, "MSG too_busy=%d", tdoa_ch);
                 c->kick = true;
             }

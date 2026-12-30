@@ -148,6 +148,49 @@ int main() {
     printf("iq_stamp: %d second boundaries crossed over 2500 blocks\n", second_changes);
     REQUIRE(second_changes > 100 && second_changes < 115);
 
+
+    // ---- how many channels this receiver offers to be sampled ----
+    //
+    // tdoa_ch on /status is what the TDoA service decides with, and the same
+    // number support/stats.cpp uses to refuse a service connection. It used to be
+    // read out of the configuration alone, which cannot see whether this receiver
+    // is stamping anything: an HF receiver whose PPS stopped arriving, or any VHF
+    // receiver at all, offered its channels and shipped IQ whose second measured
+    // nothing. The offer now comes from the clock state as well.
+    int chans;
+
+    // everything green: an unset limit means every channel, an explicit one means
+    // exactly that many
+    chans = iq_stamp_tdoa_channels(-1, 12, true, SAMPLE_CLOCK_OK, SAMPLE_CLOCK_OK);
+    REQUIRE(chans == 12);
+    chans = iq_stamp_tdoa_channels(3, 12, true, SAMPLE_CLOCK_OK, SAMPLE_CLOCK_OK);
+    REQUIRE(chans == 3);
+    chans = iq_stamp_tdoa_channels(0, 12, true, SAMPLE_CLOCK_OK, SAMPLE_CLOCK_OK);
+    REQUIRE(chans == 0);
+
+    // the admin switch that turns the stamp off takes the receiver out of TDoA
+    // whatever the clock says
+    chans = iq_stamp_tdoa_channels(-1, 12, false, SAMPLE_CLOCK_OK, SAMPLE_CLOCK_OK);
+    REQUIRE(chans == -1);
+
+    // the case the configuration could not see: a bitstream with no anchor at all,
+    // and a receiver that had the anchor and lost it mid-run
+    chans = iq_stamp_tdoa_channels(-1, 12, true, SAMPLE_CLOCK_NO_SUPPORT, SAMPLE_CLOCK_NO_SUPPORT);
+    REQUIRE(chans == -1);
+    chans = iq_stamp_tdoa_channels(6, 12, true, SAMPLE_CLOCK_NO_ANCHOR, SAMPLE_CLOCK_NO_ANCHOR);
+    REQUIRE(chans == -1);
+    chans = iq_stamp_tdoa_channels(-1, 12, true, SAMPLE_CLOCK_RESET, SAMPLE_CLOCK_OK);
+    REQUIRE(chans == -1);
+
+    // and the other half: the ticks are on a grid but no second can be attached to
+    // them, which is exactly as useless to a cross-correlator (init/sample_clock.h)
+    chans = iq_stamp_tdoa_channels(-1, 12, true, SAMPLE_CLOCK_OK, SAMPLE_CLOCK_NO_PPS_TIME);
+    REQUIRE(chans == -1);
+    chans = iq_stamp_tdoa_channels(-1, 12, true, SAMPLE_CLOCK_OK, SAMPLE_CLOCK_CLOCK_STEP);
+    REQUIRE(chans == -1);
+    chans = iq_stamp_tdoa_channels(-1, 12, true, SAMPLE_CLOCK_OK, SAMPLE_CLOCK_PPS_SKIP);
+    REQUIRE(chans == -1);
+
     printf("PASS iq_stamp\n");
     return 0;
 }

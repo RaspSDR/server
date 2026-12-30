@@ -2,7 +2,7 @@
   "private": true,
   "scripts": {
     "test": "npm run test:regression",
-    "test:js": "node tests/test_ctc.js && node tests/test_acars_parser.js && node tests/test_extension_frequency_offsets.js && node tests/test_ft8_fst4w_test.js && node tests/test_update_channel_check.js && node tests/test_tdoa_dsp.js && node tests/test_tdoa_stamps.js && node tests/test_tdoa_reference_iq.js",
+    "test:js": "node tests/test_ctc.js && node tests/test_acars_parser.js && node tests/test_extension_frequency_offsets.js && node tests/test_ft8_fst4w_test.js && node tests/test_update_channel_check.js && node tests/test_tdoa_dsp.js && node tests/test_tdoa_stamps.js && node tests/test_tdoa_reference_iq.js && node tests/test_tdoa_collect.js",
     "test:device": "sh tools/test-device-receiver.sh",
     "test:native-update": "sh tools/test-native-update.sh",
     "test:native-browser": "tools/test-native-browser.sh",

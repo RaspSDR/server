@@ -252,8 +252,10 @@ SET(EXTENSIONS
     # tdoa.server setting names a service that does not resolve. Sampling also
     # needs the RX sample clock anchor, which only the HF bitstream has room
     # for. What that service consumes -- GPS-locked sample-clock ticks on the IQ
-    # stream, and an honest "unstamped" when there are none -- is in place; the
-    # panel and the service are not.
+    # stream, and an honest "unstamped" when there are none -- is in place, and so
+    # is the browser half that computes the answer from several receivers' IQ
+    # (web/extensions/TDoA/tdoa_*.js, no server side needed); the panel to drive it
+    # and the upstream service are not.
     timecode
     waterfall
     wspr

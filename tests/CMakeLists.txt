@@ -262,7 +262,8 @@ if(NODE_COMMAND)
     foreach(js_test test_ctc test_acars_parser test_extension_frequency_offsets
                       test_ft8_fst4w_test test_update_channel_check
                       test_port_check_status test_auto_nat_status
-                      test_duc_status test_gps_iq_clock)
+                      test_duc_status test_gps_iq_clock
+                      test_tdoa_dsp test_tdoa_stamps)
         add_test(
             NAME js_${js_test}
             COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/${js_test}.js
@@ -270,6 +271,22 @@ if(NODE_COMMAND)
         set_tests_properties(js_${js_test} PROPERTIES
             WORKING_DIRECTORY "${UPSTREAM_DIR}")
     endforeach()
+endif()
+
+# The reference-recording check needs the TDoA project's IQ files, which are not
+# in this repository. It runs wherever TDOA_IQ_DIR points at them -- ctest passes
+# its own environment to the test -- and reports SKIP elsewhere, so it is
+# registered unconditionally and the SKIP is what CI sees. `ctest -L reference`
+# selects it on a bench that has the archive.
+if(NODE_COMMAND)
+add_test(
+    NAME js_test_tdoa_reference_iq
+    COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/test_tdoa_reference_iq.js
+)
+set_tests_properties(js_test_tdoa_reference_iq PROPERTIES
+    WORKING_DIRECTORY "${UPSTREAM_DIR}"
+    LABELS "reference"
+    SKIP_REGULAR_EXPRESSION "SKIP:")
 endif()
 
 # The device check drives a physical receiver, so it is not part of the default

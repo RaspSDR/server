@@ -201,8 +201,7 @@ async function receiveSession(browser, freq_khz, collect_iq) {
     // edge names. The stamps use the second the edge names, so this number is the
     // witness that the clock underneath them is the right absolute one; seconds of
     // lag here with both states locked means the serial path is behind, not that
-    // the timestamps are. Reported, not judged: how much of it to accept is the
-    // operator's call.
+    // the timestamps are.
     const gpsDiff = fields.sample_clock_gps_diff;
     console.log(`sample_clock=${sampleClock} sample_clock_gps=${sampleClockGps} gps_diff=${gpsDiff}`);
 
@@ -216,6 +215,17 @@ async function receiveSession(browser, freq_khz, collect_iq) {
     check(fields.tdoa_ch !== undefined && Number.isInteger(tdoaCh),
         '/status carries tdoa_ch=', `value "${fields.tdoa_ch}"`);
     const stampsUsable = sampleClock === 'locked' && sampleClockGps === 'locked';
+    // A receiver that claims its IQ is on the GPS grid, and that has a solution to
+    // compare against, has to be able to name the same second both ways. "none"
+    // means there was no solution to compare with, which is a hole in the witness,
+    // not a pass: the IQ stamps can then be in step with themselves and still sit
+    // on the wrong second, and nothing a client can see would tell it.
+    if (stampsUsable && gpsDiff !== 'none') {
+        const diff = Number(gpsDiff);
+        check(Number.isFinite(diff) && Math.abs(diff) <= 0.25,
+            'the PPS second and the solution second are the same second',
+            `sample_clock_gps_diff=${gpsDiff}`);
+    }
     check(stampsUsable ? tdoaCh >= 0 : tdoaCh === -1,
         'tdoa_ch agrees with the sample clock state',
         `sample_clock=${sampleClock} sample_clock_gps=${sampleClockGps} tdoa_ch=${fields.tdoa_ch}`);
@@ -285,16 +295,32 @@ async function receiveSession(browser, freq_khz, collect_iq) {
                 const median = sorted[Math.floor(sorted.length / 2)];
                 const spread = sorted[sorted.length - 1] - sorted[0];
 
-                // samples, network and the sound path put a fraction of a second
-                // between the packet and the host, so the centre is expected to
-                // sit slightly early rather than exactly on 0. The receiver names
-                // the second from its own PPS edge, so what is left here is that
-                // pipeline plus the host clock's own error -- half a second is
-                // generous for both and still refuses the failure this is for: a
-                // second taken from a source that reports it seconds late, which
-                // measured 5.4 s on the bench before the stamp was tied to the edge.
-                check(Math.abs(median) <= 0.5, 'the stamped second is the second the samples were taken',
-                    `median ${median.toFixed(3)}s off, ${stamped.length} packets`);
+                // The stamp is the instant the ADC took those samples; the packet
+                // reaches the host later, after the sound path's own pipeline. On a
+                // receiver at 12 kHz IQ that pipeline is measured here at close to a
+                // second, so the centre sits early by that much and cannot be judged
+                // against the host clock to better than a second without knowing the
+                // pipeline depth -- which nothing on the wire states. What can be
+                // judged:
+                //
+                // - a stamp may never sit in the future. Samples cannot be stamped
+                //   after the packet carrying them arrives, and a second measured
+                //   from the wrong edge is exactly what does that;
+                // - the lag may not be seconds. The failure this is for is a
+                //   reference second taken from something stale or from the wrong
+                //   epoch, which measured 5.4 s on the bench before the stamp was
+                //   tied to the PPS edge, and a missing 18 s leap offset or a wrong
+                //   GPS week is bigger still;
+                // - the tight absolute witness is not here at all: it is
+                //   sample_clock_gps_diff below, which compares the second the PPS
+                //   edge names with the second a GPS solution names at the receiver
+                //   itself. No sound path, no network and no host clock is in that
+                //   number, so it is the one that says the grid is attached to the
+                //   right second; the spread above says the grid keeps step with it.
+                check(median <= 0.25, 'no stamped second is in the future',
+                    `median ${median.toFixed(3)}s, worst ${sorted[sorted.length - 1].toFixed(3)}s, ${stamped.length} packets`);
+                check(median >= -2.0, 'the stamped second is the second the samples were taken',
+                    `median ${median.toFixed(3)}s off (the sound path's latency sits in that), ${stamped.length} packets`);
                 check(spread <= 0.25, 'the stamp grid keeps step with the host clock',
                     `${spread.toFixed(3)}s spread over ${(stamped[stamped.length - 1].t_host - stamped[0].t_host) / 1000}s`);
 

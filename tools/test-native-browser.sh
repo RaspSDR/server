@@ -88,19 +88,27 @@ for field in sample_clock sample_clock_gps; do
         exit 1
     fi
 done
-if ! printf '%s\n' "$status_body" | grep -q '^sample_clock=no sample anchor in this bitstream or driver$'; then
-    echo "/status does not report the fake receiver's missing sample clock anchor"
+# The harness reports the HF shape: a sample-clock anchor and PPS edges it pairs
+# them with (native/peri.cpp says how synthetic those are). Without an anchor at
+# all neither half of the offer rule can be reached from a browser test, and the
+# stamped-IQ path -- the IQ header, the client's axis checks, the TDoA panel --
+# would be untested between the receiver and CI. The anchor says nothing here
+# about PPS timing or an antenna: tests/receiver_device_check.js is what checks
+# that on a receiver.
+if ! printf '%s\n' "$status_body" | grep -q '^sample_clock=locked$'; then
+    echo "/status does not report the fake receiver's sample clock locked:"
+    printf '%s\n' "$status_body" | grep -E '^(sample_clock|sample_clock_gps|tdoa_ch)='
     tail -200 "$log_file"
     exit 1
 fi
 
 # The TDoA offer has to agree with that answer. tdoa_ch is the number the TDoA
 # service samples by and the number this server enforces against a service
-# connection, and a receiver whose IQ stream carries no usable stamp must not
-# offer channels: the service cross-correlates stamps and cannot see that they
-# measure nothing. The fake receiver has no anchor, so it offers nothing.
-if ! printf '%s\n' "$status_body" | grep -q '^tdoa_ch=-1$'; then
-    echo "/status offers TDoA channels on a receiver that cannot stamp its IQ stream:"
+# connection; a receiver whose IQ stream carries no usable stamp must not offer
+# channels, because the service cross-correlates stamps and cannot see that they
+# measure nothing. Locked here, so every RX channel is offered.
+if ! printf '%s\n' "$status_body" | grep -q '^tdoa_ch=4$'; then
+    echo "/status does not offer the fake receiver's channels to TDoA:"
     printf '%s\n' "$status_body" | grep -E '^(sample_clock|sample_clock_gps|tdoa_ch)='
     tail -200 "$log_file"
     exit 1

@@ -55,7 +55,11 @@ static void gps_connect() {
     gps_connected = true;
 }
 
-void gps_main(int argc, char* argv[]) {
+// The state both tasks read. pps_task uses the solution's second only as the
+// witness that the clock it timestamps with is at the right absolute second, and
+// the admin GPS page reads all of it, so it has to be initialized whether or not
+// there is a gpsd here to fill it in.
+static void gps_state_init() {
     gps.start = timer_ms();
 
     // no solution reported yet -- 0.0 would be a valid one, at the start of the
@@ -66,6 +70,21 @@ void gps_main(int argc, char* argv[]) {
 
     memset(Sats, 0xff, sizeof(Sats));
     lock_init(&gps_lock);
+}
+
+// The PPS/anchor half by itself. This is the half that turns the tick the FPGA
+// latched at an edge into the second an IQ block is stamped with, and it needs no
+// serial receiver to do it: the second comes from the edge the kernel timestamped
+// (gps/gps_time.h), not from a solution that is only as current as the link that
+// carried it. A receiver with no antenna fix still stamps; a receiver with no PPS
+// still says so.
+void gps_pps_main() {
+    gps_state_init();
+    CreateTaskF(pps_task, 0, GPS_PRIORITY, CTF_NO_LOG);
+}
+
+void gps_main(int argc, char* argv[]) {
+    gps_state_init();
 
     // create a task to pull gps
     CreateTaskF(gps_task, 0, GPS_PRIORITY, CTF_NO_LOG);

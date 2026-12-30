@@ -343,7 +343,15 @@ int main(int argc, char* argv[]) {
         kiwi_msleep(100);
     }
 
-#ifndef NATIVE_HARNESS
+#ifdef NATIVE_HARNESS
+    // The fake hardware reports a sample-clock anchor and a PPS edge, so the task
+    // that pairs them runs here too: that is the only way the harness can produce
+    // a stamped IQ stream, which is the half the browser test of the TDoA panel
+    // needs. The gpsd serial path stays off. The anchor is synthetic (see
+    // native/peri.cpp): this validates the protocol and the stamp plumbing, not
+    // PPS timing.
+    gps_pps_main();
+#else
     gps_main(argc, argv);
 #endif
 

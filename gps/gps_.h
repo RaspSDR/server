@@ -35,6 +35,13 @@
 
 void gps_main(int argc, char* argv[]);
 
+// The PPS half on its own: the task that names the second the IQ stamps are
+// measured from, without the gpsd connection that fills in a position. The
+// native harness runs this, because its fake hardware reports a sample anchor and
+// a PPS edge, and without the task pairing them nothing downstream of the IQ
+// header can be exercised.
+void gps_pps_main();
+
 
 ///////////////////////////////////////////////////////////////////////////////
 // Official GPS constants

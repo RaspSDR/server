@@ -56,6 +56,22 @@ function iq_packet(o) {
     return ab;
 }
 
+// What a text line looks like on the wire. support/misc.cpp sends every frame,
+// "MSG ..." included, with WEBSOCKET_OPCODE_BINARY, so a browser's onmessage gets
+// an ArrayBuffer for the auth answer and the audio_rate line exactly as it does for
+// the samples. The fakes deliver text that way; the escape hatch is dep.text_frames
+// = false for the one case that keeps the plain-string branch honest.
+function text_frame(s) {
+    const ab = new ctx.ArrayBuffer(s.length);
+    const u8 = new ctx.Uint8Array(ab);
+    for (let i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i);
+    return ab;
+}
+
+function text_out(dep) {
+    return (dep.text_frames === false) ? ((s) => s) : ((s) => text_frame(s));
+}
+
 // A socket the test drives. The browser never opens synchronously and never hands
 // over samples before the page has had a chance to attach its handlers, so neither
 // does this: open and the first frames are one microtask later.
@@ -73,6 +89,7 @@ function iq_packet(o) {
 // outstanding, which is what lets a case say "this receiver takes a round trip to
 // answer" instead of only "answers now" or "never".
 function fake_ws(dep, url) {
+    const TX = text_out(dep);
     const ws = {
         url, sent: [], open: false, closed: false, binaryType: '',
         send(s) {
@@ -98,7 +115,7 @@ function fake_ws(dep, url) {
         const n = (dep.n && dep.n(url)) || 0;
         if (n <= 0) return;
         if (!(dep.no_rate && dep.no_rate(url)))
-            ws.onmessage({ data: `MSG audio_init=0 audio_rate=${rate} sample_rate=${rate}.000000` });
+            ws.onmessage({ data: TX(`MSG audio_init=0 audio_rate=${rate} sample_rate=${rate}.000000`) });
         const t0 = (dep.t0 && dep.t0(url)) || 300000;
         const zero = !!(dep.zero && dep.zero(url));
         for (let i = 0; i < n; i++)
@@ -166,8 +183,8 @@ async function open_socket(st, dep, rate_msg) {
     const ws = dep.sockets[dep.sockets.length - 1];
     assert.ok(ws, 'a socket was opened');
     if (rate_msg !== false) {
-        ws.onmessage({ data: 'MSG center_freq=6000 bandwidth=12000 adc_clk_nom=122880000' });
-        ws.onmessage({ data: `MSG audio_init=0 audio_rate=${rate_msg || 12000} sample_rate=12000.000000` });
+        ws.onmessage({ data: text_frame('MSG center_freq=6000 bandwidth=12000 adc_clk_nom=122880000') });
+        ws.onmessage({ data: text_frame(`MSG audio_init=0 audio_rate=${rate_msg || 12000} sample_rate=12000.000000`) });
     }
     await p;
     return ws;
@@ -555,7 +572,7 @@ test('the rate the receiver states is the rate that gets checked', async () => {
     const ws = await open_socket(st, dep);
     feed(ws, 8);
     // a session that changes rate mid-flight is not one session
-    ws.onmessage({ data: 'MSG audio_rate=48000' });
+    ws.onmessage({ data: text_frame('MSG audio_rate=48000') });
     assert.strictEqual(st.state, 'stale', st.reason);
     assert.ok(/changed mid-session: 12000 then 48000/.test(st.reason), st.reason);
 });
@@ -713,6 +730,69 @@ test('the panel authenticates before it asks the receiver for anything else', as
     }
     assert.strictEqual(st.authed, true);
     assert.strictEqual(st.badp, 0);
+});
+
+test('the receiver sends its text as binary frames, and the panel still reads it', async () => {
+    // support/misc.cpp: mg_websocket_write(..., WEBSOCKET_OPCODE_BINARY, ...) for
+    // every frame, "MSG badp=0" included. A page sees an ArrayBuffer for it, so an
+    // id check is the only way to tell it from a sample block. Get this wrong and
+    // the auth answer is thrown away, the setup is never sent and the receiver looks
+    // silent -- which is what the case below with text_frames=false does not catch,
+    // because a Node caller hands over a string.
+    const dep = make_dep();
+    dep.n = () => 24;
+    dep.status['http://a:8073'] = status_body({});
+    const g = group_with(dep, [{ origin: 'http://a:8073', freq_khz: 7750 }]);
+    const res = await ctx.tdoa_collect_run(g, { collect_s: 1, status_poll_s: 1 });
+    const info = res.stations[0];
+    assert.strictEqual(info.authed, true, JSON.stringify(info));
+    assert.strictEqual(info.bad, 0, JSON.stringify(info));
+    assert.strictEqual(info.nominal_rate, 12000, 'the audio_rate line was read');
+    assert.ok(info.packets > 0, JSON.stringify(info));
+});
+
+test('a text line delivered as a string is read the same way', async () => {
+    const dep = make_dep({ text_frames: false });
+    dep.n = () => 24;
+    dep.status['http://a:8073'] = status_body({});
+    const g = group_with(dep, [{ origin: 'http://a:8073', freq_khz: 7750 }]);
+    const res = await ctx.tdoa_collect_run(g, { collect_s: 1, status_poll_s: 1 });
+    const info = res.stations[0];
+    assert.strictEqual(info.authed, true, JSON.stringify(info));
+    assert.strictEqual(info.bad, 0, JSON.stringify(info));
+    assert.ok(info.packets > 0, JSON.stringify(info));
+});
+
+test('the server console log for this connection is neither a sample nor a message', async () => {
+    // web/kiwi/kiwi_util.js:on_ws_recv returns for "CLI" before it looks at the
+    // message table; counting those lines as broken samples would refuse a working
+    // connection in the middle of a session
+    const dep = make_dep();
+    dep.n = () => 24;
+    dep.status['http://a:8073'] = status_body({});
+    const g = group_with(dep, [{ origin: 'http://a:8073', freq_khz: 7750 }]);
+    const st = g.stations[0];
+    await st.read_status();
+    const ws = await open_socket(st, dep);
+    for (const line of ['CLI rx0: received SET mod=IQ', 'CLI'])
+        ws.onmessage({ data: text_frame(line) });
+    const info = st.info();
+    assert.strictEqual(info.bad, 0, JSON.stringify(info));
+    assert.strictEqual(info.ignored, 0, JSON.stringify(info));
+    assert.strictEqual(info.state, 'streaming', JSON.stringify(info));
+});
+
+test('a frame that is neither sound, message nor console log says what it was', async () => {
+    const dep = make_dep();
+    dep.status['http://a:8073'] = status_body({});
+    const g = group_with(dep, [{ origin: 'http://a:8073', freq_khz: 7750 }]);
+    const st = g.stations[0];
+    await st.read_status();
+    const ws = await open_socket(st, dep);
+    ws.onmessage({ data: text_frame('XYZ not a frame this server sends') });
+    const info = st.info();
+    assert.strictEqual(info.state, 'refused', JSON.stringify(info));
+    assert.match(info.reason, /not a sound packet <XYZ>/);
 });
 
 test("the panel's copy of the badp codes matches the receiver's", () => {

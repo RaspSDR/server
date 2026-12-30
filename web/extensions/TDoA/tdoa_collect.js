@@ -255,6 +255,24 @@ function as_data_view(buf)
 	return null;
 }
 
+// The three id characters every frame on this socket starts with.
+function tdoa_frame_id(buf)
+{
+	var dv = as_data_view(buf);
+	if (dv == null || dv.byteLength < 3) return null;
+	return String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2));
+}
+
+// The text of a "MSG"/"CLI" frame.
+function tdoa_frame_text(buf)
+{
+	var dv = as_data_view(buf);
+	var u8 = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+	var out = '';
+	for (var i = 0; i < u8.length; i++) out += String.fromCharCode(u8[i]);
+	return out.replace(/\s+$/, '');
+}
+
 // One websocket binary frame -> the block tdoa_stamp_axis wants, or the reason the
 // frame is not one. The sample order is the server's: I then Q, both s2_t.
 function tdoa_iq_packet(buf, cfg)
@@ -444,6 +462,17 @@ function tdoa_station(g, origin, opts)
 	{
 		var d = (ev && ev.data !== undefined)? ev.data : ev;
 		if (typeof d == 'string') return st.note_text(d);
+
+		// The text arrives as binary too: support/misc.cpp sends every frame, the
+		// "MSG ..." lines included, with WEBSOCKET_OPCODE_BINARY, so a browser hands
+		// over an ArrayBuffer for the auth answer and the audio_rate line as much as
+		// for the samples. Reading the id is what the client itself does
+		// (web/kiwi/kiwi_util.js:on_ws_recv), and skipping it loses badp=0: the setup
+		// is then never sent, no sample ever arrives and the receiver looks silent.
+		var id = tdoa_frame_id(d);
+		if (id == 'MSG') return st.note_text(tdoa_frame_text(d));
+		// the server's console log for this connection: not a sample, not a message
+		if (id == 'CLI') return st;
 		return st.note_packet(d);
 	};
 

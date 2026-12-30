@@ -63,6 +63,16 @@ function emission(u) {
 
 // One snd_pkt_iq_t frame whose samples are the emission at (t - delay), stamped with
 // `sec` split the way the wire splits it (whole GPS-week seconds in gpssec).
+// support/misc.cpp sends every frame, the "MSG ..." lines included, with
+// WEBSOCKET_OPCODE_BINARY: a browser sees an ArrayBuffer for the auth answer and
+// the audio_rate line just as it does for the samples.
+function text_frame(s) {
+    const ab = new ctx.ArrayBuffer(s.length);
+    const u8 = new ctx.Uint8Array(ab);
+    for (let i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i);
+    return ab;
+}
+
 function iq_wave(o) {
     const ab = new ctx.ArrayBuffer(CFG.iq_bytes);
     const dv = new ctx.DataView(ab);
@@ -127,7 +137,7 @@ function fake_wave(dep, url, spec) {
             const code = (spec.badp === undefined) ? 0 : spec.badp;
             Promise.resolve().then(() => {
                 if (ws.closed || !ws.onmessage) return;
-                ws.onmessage({ data: `MSG badp=${code}` });
+                ws.onmessage({ data: text_frame(`MSG badp=${code}`) });
                 if (code === 0) ship();
             });
         },
@@ -137,7 +147,7 @@ function fake_wave(dep, url, spec) {
 
     function ship() {
         if (spec.rate !== false)
-            ws.onmessage({ data: `MSG audio_init=0 audio_rate=${spec.rate || 12000} sample_rate=${spec.rate || 12000}.000000` });
+            ws.onmessage({ data: text_frame(`MSG audio_init=0 audio_rate=${spec.rate || 12000} sample_rate=${spec.rate || 12000}.000000`) });
         const rate = spec.rate || 12000;
         for (let b = 0; b < spec.blocks; b++) {
             if (b >= (spec.silent_from === undefined ? spec.blocks : spec.silent_from)) break;

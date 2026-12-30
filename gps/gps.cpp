@@ -414,6 +414,7 @@ static void gps_callback(struct gps_data_t* gpsdata) {
         gps.FFTch = gps_handle.satellites_visible;
         gps.tracking = gps_handle.satellites_visible;
         gps.good = gps_handle.satellites_visible;
+        gps.sats_used = gps_handle.satellites_used;
         gps.fixes = gps_handle.satellites_used;
         memset(gps.shadow_map, 0, sizeof(gps.shadow_map));
         memset(gps.ch, 0, sizeof(gps.ch));

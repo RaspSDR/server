@@ -135,6 +135,11 @@ typedef struct {
 typedef struct {
     int n_Navstar, n_QZSS, n_E1B;
     bool acquiring, tLS_valid;
+
+    // Satellites the last solution actually used, kept separate from "fixes"
+    // (which counts something else entirely -- see TODO -- and is incremented)
+    // so a reader that wants the fix quality has a field that means it.
+    int sats_used;
     unsigned start, ttff;
     int tracking, good, FFTch;
 

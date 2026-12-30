@@ -8,10 +8,12 @@
 // stamp in the IQ stream a client actually receives agrees with it.
 //
 // It does not change anything on the receiver: it reads /status, opens client
-// connections, and closes them. It needs the receiver reachable and running a
+// connections (including one that names itself a TDoA sampler, driven by the panel's
+// own collector), and closes them. It needs the receiver reachable and running a
 // build that publishes sample_clock= on /status.
 //
 //   node tests/receiver_device_check.js [--url http://web-888.local:8073/] [--headed]
+//        [--tdoa-freq 14200] [--tdoa-seconds 12]
 //
 // Exits non-zero, with the failing check named, when any of it does not hold.
 
@@ -106,6 +108,11 @@ function expected_week_second(host_ms) {
 // One browser session: wait for the receiver and waterfall sockets, confirm
 // waterfall data is arriving, then switch the connection to IQ mode and collect
 // the headers of the packets that follow.
+// the frequency and length of the TDoA sampler session; a real collection would be
+// longer, but the point here is the connection and the stamps, not a fit
+const TDOA_FREQ_KHZ = Number(arg('tdoa-freq', 14200));
+const TDOA_SAMPLE_SECONDS = Number(arg('tdoa-seconds', 12));
+
 async function receiveSession(browser, freq_khz, collect_iq) {
     const page = await browser.newPage();
     const errors = [];
@@ -320,7 +327,111 @@ async function receiveSession(browser, freq_khz, collect_iq) {
             }
         }
 
-        // ---- 3. the receiver still serves several concurrent listeners ----
+        // ---- 3. the TDoA panel can sample this receiver the way a browser does ----
+        //
+        // A position needs several receivers, so this cannot produce a fix. What it
+        // does prove is everything up to the correlation, against the real server:
+        // the running binary registers the extension, the page-loadable modules are
+        // served by it, and a connection that names itself a TDoA sampler is
+        // admitted, accepted through the setup handshake, and shipped IQ whose
+        // stamps survive tdoa_axis_accept -- which is the panel's own contradiction
+        // test ("the stamps measure X Hz, the session was opened at Y Hz"), run
+        // against real samples rather than fixtures. The identity part matters:
+        // rx/iq_stamp.h recognizes a sampler by its "SET ident_user=" name, and the
+        // panel's name is not the upstream service's.
+        const panel_modules = ['tdoa_dsp.js', 'tdoa_stamps.js', 'tdoa_collect.js', 'tdoa_panel.js'];
+        const module_sources = [];
+        for (const file of panel_modules) {
+            const asset = await get('/extensions/TDoA/' + file);
+            check(asset.status === 200, `the receiver serves web/extensions/TDoA/${file}`, `HTTP ${asset.status}`);
+            module_sources.push(asset.body);
+        }
+
+        const panelPage = await browser.newPage();
+        const panelErrors = [];
+        panelPage.on('pageerror', e => panelErrors.push(String(e.message)));
+        await panelPage.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+        await panelPage.waitForFunction(() => Array.isArray(window.extint_names), null, { timeout: 30000 });
+        const extNames = await panelPage.evaluate(() => window.extint_names.slice());
+        check(extNames.includes('TDoA'), 'the running build registers the TDoA extension',
+            `extensions: ${extNames.join(',')}`);
+
+        for (const source of module_sources)
+            await panelPage.addScriptTag({ content: source });
+
+        const sampled = await panelPage.evaluate(async ({ seconds, freq_khz }) => {
+            const group = tdoa_group({
+                page_scheme: window.location.protocol,
+                now: () => Date.now(),
+                random: Math.random,
+                log: () => {},
+                sleep_ms: ms => new Promise(r => setTimeout(r, ms)),
+                fetch: url => fetch(url).then(r => r.text().then(body => ({ status: r.status, body }))),
+                open_ws: url => new WebSocket(url)
+            }, { collect_s: seconds });
+
+            const origin = window.location.protocol + '//' + window.location.host;
+            const st = group.add(origin, { freq_khz: freq_khz, name: 'this receiver' });
+            try {
+                await st.read_status();
+            } catch (ex) {
+                return { connected: false, info: st.info(), reason_text: '' + ex };
+            }
+            if (st.state !== 'status')
+                return { connected: false, info: st.info() };
+
+            const res = await tdoa_collect_run(group, { collect_s: seconds });
+            const axis = res.axes.length ? res.axes[0] : null;
+            return {
+                connected: true,
+                info: res.stations[0],
+                axes: res.axes.length,
+                accept: res.accept,
+                axis: axis ? {
+                    samples: axis.t.length,
+                    first: axis.t[0], last: axis.t[axis.t.length - 1],
+                    fs: axis.fs, rate: axis.rate, peak: axis.peak
+                } : null,
+                saw_at: Date.now()
+            };
+        }, { seconds: TDOA_SAMPLE_SECONDS, freq_khz: TDOA_FREQ_KHZ });
+
+        await panelPage.close();
+
+        const info = sampled.info || {};
+        check(sampled.connected && info.state !== 'refused', 'the receiver takes a TDoA-identified sound stream',
+            `state=${info.state} reason=${info.reason || sampled.reason_text || ''} tdoa_ch=${info.tdoa_ch}`);
+
+        if (claimsLocked) {
+            check(sampled.connected && info.packets > 0, 'the sampler connection receives IQ packets',
+                `${info.packets} packets, ${info.seconds} s of samples`);
+            check(sampled.connected && info.bad === 0, 'every IQ packet the panel asked for parsed',
+                `${info.bad} bad${info.bad_example ? ': ' + info.bad_example : ''}`);
+            check(sampled.axes === 1, "the collected stream passes the panel's own axis check",
+                `axes=${sampled.axes} accept=${sampled.accept} station_axis=${info.axis}`);
+            if (sampled.axis) {
+                // the stamps are seconds the panel will correlate, so they have to
+                // sit where the host clock says this second is; the sound pipeline
+                // and the host's own error are what is left after that
+                const late = sampled.axis.last - expected_week_second(sampled.saw_at);
+                check(Math.abs(late) <= 2.0, 'the sampled stamps name the second the host is in',
+                    `last stamp ${late.toFixed(3)}s from the host clock, ${sampled.axis.samples} samples`);
+                check(sampled.axis.peak > 0, 'the sampled stream is not silent',
+                    `peak ${sampled.axis.peak}`);
+            }
+            check((info.seq_lost || 0) === 0, 'the sampler lost no packets',
+                `${info.seq_lost} lost over ${info.packets} packets`);
+        } else {
+            // a receiver that is not stamping has to turn the panel away in its own
+            // words rather than ship IQ whose second measures nothing
+            check(!sampled.connected || /anchor|stamp|channel|GPS/i.test(`${info.reason} ${info.axis}`),
+                'an unstamped receiver refuses to be sampled, and says why',
+                `state=${info.state} reason=${info.reason}`);
+        }
+        check(panelErrors.length === 0, "the TDoA modules run clean in the receiver's own page",
+            panelErrors.slice(0, 3).join(' | '));
+
+        // ---- 4. the receiver still serves several concurrent listeners ----
         const sessions = [];
         for (let i = 0; i < CONCURRENT_SESSIONS; i++)
             sessions.push(await receiveSession(browser, 7040 + i * 1000, false));

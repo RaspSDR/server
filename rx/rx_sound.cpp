@@ -22,6 +22,7 @@ Boston, MA  02110-1301, USA.
 #include "config.h"
 #include "kiwi.h"
 #include "mode.h"
+#include "gps_time.h"
 #include "iq_stamp.h"
 #include "printf.h"
 #include "rx.h"
@@ -83,12 +84,15 @@ snd_t snd_inst[MAX_RX_CHANS];
 
 // 1st estimate of processing delay
 const double gps_delay = 28926.838e-6;
-const double gps_week_sec = 7 * 24 * 3600.0;
+const double gps_week_sec = GPS_WEEK_SEC;
 
 struct gps_timestamp_t {
     bool init;
     double gpssec;      // current gps timestamp
     double last_gpssec; // last gps timestamp
+    // how far the block that last_gpssec names sat from the position solution,
+    // in seconds of the sample clock, negative behind it
+    double last_age;
 };
 
 gps_timestamp_t gps_ts[MAX_RX_CHANS];
@@ -548,6 +552,7 @@ void c2s_sound(void* param) {
             const u64_t ticks = rx->ticks[rx->rd_pos];
             const bool stamped = (ticks != 0 && clk.ticks != 0);
             const s64_t dt = time_diff_stamp(ticks, clk.ticks); // time difference to last GPS solution
+            const double age_sec = (double)dt / clk.adc_clock_base;
 #if 0
 			static u64_t last_ticks[MAX_RX_CHANS] = {0};
 			static u4_t  tick_seq[MAX_RX_CHANS]   = {0};
@@ -667,9 +672,10 @@ void c2s_sound(void* param) {
                 // real_printf("__GPS__ gpssec=%.9f diff=%.9f\n",  gps_tsp->gpssec, gps_tsp->gpssec - gps_tsp->last_gpssec);
                 // The header names the second of the previous packet, because the
                 // audio the client is hearing is a block behind the one just
-                // computed. How the three fields are derived from it, including
-                // what an unusable second means, is rx/iq_stamp.h.
-                iq_stamp_t stamp = iq_stamp_header(gps_tsp->last_gpssec, clk.gps_secs, !gps_tsp->init);
+                // computed, so the age published with it is the age that block
+                // had. How the three fields are derived, including what an
+                // unusable second means, is rx/iq_stamp.h.
+                iq_stamp_t stamp = iq_stamp_header(gps_tsp->last_gpssec, gps_tsp->last_age, !gps_tsp->init);
                 s->out_pkt_iq.h.gpssec = stamp.gpssec;
                 s->out_pkt_iq.h.gpsnsec = stamp.gpsnsec;
                 s->out_pkt_iq.h.last_gps_solution = stamp.last_gps_solution;
@@ -687,6 +693,7 @@ void c2s_sound(void* param) {
             if (!gps_tsp->init) gps_tsp->init = true;
             s->out_pkt_iq.h.dummy = 0;
             gps_tsp->last_gpssec = gps_tsp->gpssec;
+            gps_tsp->last_age = age_sec;
 
             iq->iq_seqnum[iq->iq_wr_pos] = iq->iq_seq;
             iq->iq_seq++;

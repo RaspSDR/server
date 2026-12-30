@@ -1,6 +1,7 @@
 #pragma once
 
 #include "types.h"
+#include "gps/gps_time.h"
 
 // The GPS stamp the server puts in each sound-stream IQ packet, as a TDoA
 // consumer reads it (snd_pkt_iq_t.h in rx/rx_sound.h).
@@ -16,13 +17,13 @@
 // a negative or out-of-range double to an unsigned integer is undefined, and on
 // ARM it would land on the wire as an apparently valid timestamp.
 //
-// The check is a range test rather than isfinite(): the tree is built with
-// fast-math options, under which a NaN is not something the compiler has to
-// preserve. A number that fails the range test -- including one that is not a
-// number, which fails every comparison -- is refused here, and the tests pin
-// that.
+// The check is a range test rather than isfinite(). This tree is built with
+// -ffast-math, under which the compiler is entitled to assume no NaN or infinity
+// appears at all -- measured in this build, sqrt(-1.0) reports is_nan 0 -- so a
+// NaN cannot be reasoned about, or asserted on, here. What is refused on its
+// value is anything outside a GPS week, and the tests pin that.
 
-#define IQ_STAMP_WEEK_SEC 604800.0        // seconds in a GPS week
+#define IQ_STAMP_WEEK_SEC GPS_WEEK_SEC   // seconds in a GPS week (gps/gps_time.h)
 
 // last_gps_solution is the age of the position solution in seconds; 255 is the
 // "there is none" the receiver already uses, and a solution older than that is
@@ -36,11 +37,17 @@ typedef struct {
     u1_t last_gps_solution;   // seconds since the position solution, 255 = none
 } iq_stamp_t;
 
-// `block_sec` is the GPS second of the block, `solution_sec` the second of the
-// position solution the client is being told about, and `first_block` marks the
-// first stamped packet of a channel, which has no previous packet to take a
-// fraction from. Returns the header fields for the packet.
-static inline iq_stamp_t iq_stamp_header(double block_sec, double solution_sec, bool first_block) {
+// `block_sec` is the GPS second of the block, `solution_age` how many seconds
+// that block sits from the position solution the client is being told about
+// (negative when the block is behind it, which is the normal direction), and
+// `first_block` marks the first stamped packet of a channel, which has no
+// previous packet to take a fraction from. Returns the header fields.
+//
+// The age is a distance in the sample clock's own ticks rather than a difference
+// of two seconds: the ticks come from the same anchor the second was measured
+// from, and a difference of seconds has to be thrown away at the week boundary
+// where it reads almost a whole week.
+static inline iq_stamp_t iq_stamp_header(double block_sec, double solution_age, bool first_block) {
     iq_stamp_t stamp;
 
     // A second outside the GPS week is not a stamp: the caller owns the fmod()
@@ -62,7 +69,7 @@ static inline iq_stamp_t iq_stamp_header(double block_sec, double solution_sec, 
     // How old the solution is. The distance is what matters, not which side of
     // the solution the block is on: a block in the pipeline normally sits behind
     // it, which would be negative and would not fit the byte.
-    double age = block_sec - solution_sec;
+    double age = solution_age;
     if (age < 0.0)
         age = -age;
 

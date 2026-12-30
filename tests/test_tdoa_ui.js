@@ -27,9 +27,10 @@ function test(name, fn) { cases.push([name, fn]); }
 
 // ---- the page the panel thinks it is running in ----
 
-function page() {
+function page(cfg_in) {
     const els = new Map();
-    const log = { js_load: [], panel_shown: [], controls_wh: [], ext_switch: [], console: [] };
+    const cfg = Object.assign({}, cfg_in);       // the admin config the page was given
+    const log = { js_load: [], panel_shown: [], controls_wh: [], ext_switch: [], console: [], config: [] };
 
     // w3_el() in web/kiwi/w3_util.js resolves a field by trying the name as given,
     // then with 'id-' added, then with the cfg. prefix added. w3_input() names its
@@ -90,6 +91,20 @@ function page() {
         ext_panel_show: (controls, data, cb, hide_cb) => log.panel_shown.push({ controls, data, hide_cb }),
         ext_set_controls_width_height: (w, h) => log.controls_wh.push([w, h]),
         ext_get_freq_kHz: () => 7750,
+
+        // the admin half: web/admin.html loads the same file and asks it for
+        // TDoA_config_html() (extint_list_js/extint_load_extension_configs in
+        // extensions/ext.cpp). ext_config_html() is what turns the answer into a
+        // nav entry plus the "User enabled?" switch, so the stub records the call
+        // instead of drawing it.
+        rx_chans: 4,
+        ext_get_cfg_param: (p, dflt) => (p in cfg ? cfg[p] : dflt),
+        ext_config_html: (vars, prefix, nav, title, s) => log.config.push({
+            ext_name: vars.ext_name, prefix, nav, title, s
+        }),
+        w3_select: (psa, label, _p, path, val, opts) =>
+            `<select path="${path}" val="${val}">${Object.keys(opts).map(k => '<option value="' + k + '">' + opts[k] + '</option>').join('')}</select>`,
+        w3_inline_percent: (psa, ...a) => text(a),
         time_display_html: name => `<time>${name}</time>`,
         time_display_setup: () => {},
 
@@ -256,6 +271,33 @@ test('the cost in other people\'s channels is said before any of them is opened'
 
 // ---- starting, stopping, closing ----
 
+// The server half of the description (extensions/TDoA/tdoa.cpp) is a snapshot of
+// this receiver's own fix, and the panel has to say which of the positions in a
+// measurement came from it. An operator comparing a fix against a mistyped
+// coordinate needs to know which coordinate was typed.
+test('the panel says where the local position came from', () => {
+    const with_fix = page();
+    open_panel(with_fix, 'lat=47.123 lon=8.456 gps=9');
+    assert.match(with_fix.tdoa_local_gps_html(), /position from its own GPS fix, 9 satellites/);
+
+    const one_sat = page();
+    open_panel(one_sat, 'lat=47.123 lon=8.456 gps=1');
+    const one = one_sat.tdoa_local_gps_html();
+    assert.ok(one.includes('1 satellite') && !one.includes('1 satellites'), one);
+
+    const no_count = page();
+    open_panel(no_count, 'lat=47.123 lon=8.456');
+    assert.match(no_count.tdoa_local_gps_html(), /satellite count not reported/);
+
+    // no fix: the server sends no lat/lon at all, and the panel must not invent one
+    const no_fix = page();
+    open_panel(no_fix, 'gps=0');
+    assert.match(no_fix.tdoa_local_gps_html(), /has not resolved a position/);
+    // and it is in the controls the page was shown, not just in a helper
+    const shown = with_fix.__log.panel_shown[0].controls;
+    assert.ok(shown.includes('position from its own GPS fix, 9 satellites'), shown.slice(0, 400));
+});
+
 test('Start is refused while the list is short, and nothing is opened', () => {
     const p = page();
     open_panel(p, 'lat=47 lon=8 gps=9');
@@ -337,12 +379,101 @@ test('a typed-in name in the rows is escaped the same way', () => {
     assert.ok(/&quot;lat&quot;/.test(html) && /&lt;value&gt;/.test(html), html);
 });
 
+// isFinite() coerces: isFinite(null) and isFinite('') are true because both turn
+// into 0. Every position in a TDoA measurement is either typed by an operator or
+// omitted, so an omitted one read as 0.0 is a station in the Gulf of Guinea that
+// drags the fit toward it while looking like data.
+test('a missing value is never read as 0.0', () => {
+    const p = page();
+    for (const missing of [null, undefined, '', NaN, 'nonsense', []])
+        assert.ok(!p.tdoa_is_num(missing), String(missing));
+    assert.ok(p.tdoa_is_num(0), '0 is a coordinate, not a missing value');
+    assert.ok(p.tdoa_is_num(-47.5));
+
+    open_panel(p, 'gps=0');
+    const row = p.tdoa.panel.rows[0];
+    assert.notStrictEqual(row.lat, 0, JSON.stringify(row));
+    assert.match(row.error, /position/);
+});
+
 test('a number that was never measured is not shown as zero', () => {
     const p = page();
     for (const missing of [null, undefined, NaN, 'nonsense'])
         assert.match(p.tdoa_num(missing, 2), /not measured/, String(missing));
     assert.strictEqual(p.tdoa_num(1234.5678, 2), '1234.57');
     assert.match(p.tdoa_int(undefined), /^-$/);
+});
+
+// ---- the admin configuration ----
+
+// web/admin.html loads this file like any other extension's and calls
+// TDoA_config_html(). Two ways that can be wrong without anything visibly
+// breaking: the config path can name a key the server never reads, and the
+// namespace can stop matching the one the extension menu checks for
+// "<name>.enable". Both are checked here.
+test('the admin page gets a TDoA section whose keys the server reads', () => {
+    const p = page();
+    p.TDoA_config_html();
+    assert.strictEqual(p.__log.config.length, 1, JSON.stringify(p.__log.config));
+    const c = p.__log.config[0];
+
+    // ext_config_html()'s "User enabled?" switch stores <prefix>.enable, and the
+    // menu disables an extension for non-local users by looking up
+    // <ext_name.toLowerCase()>.enable -- so the prefix has to be 'tdoa'.
+    assert.strictEqual(c.prefix, 'tdoa', c.prefix);
+    assert.strictEqual(c.nav, 'TDoA', c.nav);
+    // ext_config_html() names the section after the extension object, and that name
+    // is what the server matches "SET ext_switch_to_client=" against: read it out
+    // of the C++ initializer rather than trusting the client's copy of it
+    const cpp = fs.readFileSync(path.join(__dirname, '../extensions/TDoA/tdoa.cpp'), 'utf8');
+    const registered = (cpp.match(/ext_t\s+\w+\s*=\s*\{\s*"([^"]+)"/) || [])[1];
+    assert.ok(registered, 'no ext_t initializer found in extensions/TDoA/tdoa.cpp');
+    assert.strictEqual(p.tdoa.ext_name, registered, 'TDoA.js ext_name vs tdoa.cpp');
+    assert.strictEqual(c.ext_name, registered, c.ext_name);
+
+    // the cap is read by the server as cfg_int("tdoa_nchans")
+    assert.ok(/path="tdoa_nchans"/.test(c.s), c.s);
+});
+
+test('the channel cap offers every channel and "none", and clamps a stale value', () => {
+    const never = page();
+    never.TDoA_config_html();
+    const sel = never.__log.config[0].s;
+    // -1 means "never set", which is all channels, not zero channels
+    assert.ok(/path="tdoa_nchans" val="4"/.test(sel), sel);
+    assert.ok(/<option value="0">none<\/option>/.test(sel), sel);
+    for (let i = 1; i <= 4; i++)
+        assert.ok(sel.includes('<option value="' + i + '">' + i + '</option>'), sel);
+    assert.ok(!sel.includes('value="5"'), sel);
+
+    // a card configured under a larger rx_chans keeps its value in the config but
+    // must not offer a number this receiver cannot give
+    const stale = page({ tdoa_nchans: 9 });
+    stale.TDoA_config_html();
+    assert.ok(/path="tdoa_nchans" val="4"/.test(stale.__log.config[0].s),
+        stale.__log.config[0].s);
+
+    const off = page({ tdoa_nchans: 0 });
+    off.TDoA_config_html();
+    assert.ok(/path="tdoa_nchans" val="0"/.test(off.__log.config[0].s), off.__log.config[0].s);
+});
+
+test('the configuration says what a sampled channel costs and what to look for', () => {
+    const p = page();
+    p.TDoA_config_html();
+    const s = p.__log.config[0].s;
+
+    // an owner has to be able to recognise the connections in their own user list
+    assert.ok(s.includes('TDoA-panel') && s.includes('TDoA_service'), s);
+    // ...and know that the streams hold channels
+    assert.match(s, /sound stream|channel/);
+    // and where to find out whether this receiver can be sampled at all
+    assert.match(s, /GPS/);
+
+    // there is no service to point at: the old client's server-URL field must not
+    // come back as a setting an operator can change for no effect
+    assert.ok(!/tdoa\.server/i.test(s), s);
+    assert.ok(!/http:\/\//.test(s), s);
 });
 
 test('a fit carries its error bars, and a refused fit carries its reason', () => {

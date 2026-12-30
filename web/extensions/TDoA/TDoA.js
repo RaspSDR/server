@@ -171,18 +171,27 @@ function tdoa_esc(value)
 	return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')			.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+// The one test for "there is a number here" the panel can trust. isFinite() alone
+// is not it: isFinite(null) and isFinite('') are both true, because they coerce to
+// 0, and a position that was never reported would otherwise be sent to the fit as
+// 0.0 -- which is a place in the Gulf of Guinea, not a missing value.
+function tdoa_is_num(value)
+{
+	return typeof value == 'number' && isFinite(value);
+}
+
 // A number that is not there stays visibly missing: a TDoA report full of zeros
 // reads as a measurement of zero.
 function tdoa_num(value, digits, unit)
 {
-	if (typeof value != 'number' || !isFinite(value))
+	if (!tdoa_is_num(value))
 		return '<span class="w3-text-grey">not measured</span>';
 	return value.toFixed(digits) + (unit? unit : '');
 }
 
 function tdoa_int(value)
 {
-	return (typeof value == 'number' && isFinite(value))? String(value) : '-';
+	return tdoa_is_num(value)? String(value) : '-';
 }
 
 // The rows the operator typed, with the panel's reason for each one.
@@ -325,6 +334,23 @@ function tdoa_fix_html(fix)
 	return out + tdoa_pairs_html(fix.pairs);
 }
 
+// Where the one position in the list that nobody typed came from, and how many
+// satellites were behind it. A receiver with no fix sends no lat/lon at all, so
+// its row refuses itself; this is the line that says why, rather than leaving the
+// operator to notice a missing field.
+function tdoa_local_gps_html()
+{
+	if (!tdoa_is_num(tdoa.local.lat) || !tdoa_is_num(tdoa.local.lon))
+		return w3_div('w3-tiny w3-text-red', 'this receiver has not resolved a position: ' +
+			'type it in like any other station, or look at its GPS');
+
+	// a zero count next to a position would be read as "the fix is worthless",
+	// which is not what a server that omits the number means
+	var n = tdoa.local.gps;
+	var sats = (typeof n == 'number' && n > 0)? (n +' satellite'+ (n == 1? '' : 's')) : 'satellite count not reported';
+	return w3_div('w3-tiny w3-text-grey', 'this receiver: position from its own GPS fix, '+ sats);
+}
+
 // What starting will cost, before it is started.
 function tdoa_cost_html(n, max)
 {
@@ -444,8 +470,8 @@ function tdoa_add_local_cb(path, cb_param, first)
 	var row = tdoa.panel.add({
 		origin: tdoa_local_origin(),
 		freq_khz: ext_get_freq_kHz(),
-		lat: (isFinite(lat)? lat : ''),
-		lon: (isFinite(lon)? lon : ''),
+		lat: (tdoa_is_num(lat)? lat : ''),
+		lon: (tdoa_is_num(lon)? lon : ''),
 		name: 'this receiver'
 	});
 	tdoa.note = row.error? (tdoa_esc(row.origin) +': '+ row.error) : '';
@@ -523,8 +549,8 @@ function tdoa_controls_setup()
 		tdoa.panel.add({
 			origin: tdoa_local_origin(),
 			freq_khz: ext_get_freq_kHz(),
-			lat: (isFinite(tdoa.local.lat)? tdoa.local.lat : ''),
-			lon: (isFinite(tdoa.local.lon)? tdoa.local.lon : ''),
+			lat: (tdoa_is_num(tdoa.local.lat)? tdoa.local.lat : ''),
+			lon: (tdoa_is_num(tdoa.local.lon)? tdoa.local.lon : ''),
 			name: 'this receiver'
 		});
 		if (tdoa.panel.rows[0].error)
@@ -538,6 +564,7 @@ function tdoa_controls_setup()
 				'Cross-correlates the GPS-stamped IQ of several receivers and solves for the' +
 				' transmitter. HF only, and every station takes a sound channel:'),
 			w3_div('id-tdoa-cost w3-tiny', tdoa_cost_html(tdoa.panel.valid().length, tdoa.panel.cfg.max_stations)),
+			w3_div('id-tdoa-local-gps w3-tiny', tdoa_local_gps_html()),
 
 			w3_col_percent('w3-margin-T-4',
 				w3_input('', 'receiver http(s)://host:port', 'tdoa.input.origin', '', null, 'http://other:8073'), 46,
@@ -582,4 +609,60 @@ function TDoA_environment_changed(changed)
 {
 	if (changed.resize)
 		return;
+}
+
+// ---------------------------------------------------------------- the admin configuration
+//
+// web/admin.html loads every registered extension's <name>.js and then asks it for
+// its configuration (extint_list_js()/extint_load_extension_configs() in
+// extensions/ext.cpp), so this is the only place an owner gets to say anything about
+// what happens to this receiver when someone else's panel samples it.
+//
+// What needs saying here is the channel cap, because the cost of a measurement is
+// spent on this receiver and not on the one that started it: a collection holds one
+// sound channel per station for as long as it runs, this receiver included when the
+// operator adds it to the list. The cap binds on any connection naming itself a
+// sampler (iq_stamp_tdoa_ident() in rx/iq_stamp.h) -- "TDoA-panel" from this page,
+// "TDoA_service" from an external one -- so the number below is what limits both,
+// and 0 ("none") refuses sampling outright.
+//
+// What is deliberately not here: a TDoA server URL. There is no service to point at;
+// the measurement is computed in the browser that started it. And the "User enabled?"
+// switch ext_config_html() adds above is what turns the panel off to non-local users.
+function TDoA_config_html()
+{
+	// Let cfg.tdoa_nchans retain values > rx_chans if it was set when another configuration
+	// was used. Just clamp the menu value to the current rx_chans;
+	var nchans = ext_get_cfg_param('tdoa_nchans', -1);
+	if (nchans == -1) nchans = rx_chans;		// has never been set
+	tdoa.nchans = Math.min(nchans, rx_chans);
+	tdoa.chans_u = { 0: 'none' };
+	for (var i = 1; i <= rx_chans; i++)
+		tdoa.chans_u[i] = i.toFixed(0);
+
+	var s =
+		w3_inline_percent('w3-container',
+			w3_div('w3-center',
+				w3_select('w3-width-auto', 'Channels a TDoA sampler may hold here',
+					'', 'tdoa_nchans', tdoa.nchans, tdoa.chans_u, 'admin_select_cb'),
+				w3_div('w3-margin-T-8 w3-text-black',
+					'A TDoA measurement opens one sound stream per receiver, this one included, and each' +
+					' stream holds a channel for as long as the collection runs. That is what this limits.' +
+					'<br><br>Those connections are identified in the user list and log as "TDoA-panel" (a' +
+					' browser measuring here) or "TDoA_service" (an external sampler), and are counted' +
+					' separately from ordinary listeners. "none" refuses to be sampled at all.'
+				)
+			), 40,
+
+			w3_div('w3-text-black'), 15,
+
+			w3_div('w3-text-black',
+				'A receiver can only be sampled while its IQ carries a sample-clock stamp: the anchor that' +
+				' puts the samples on the GPS grid is in the HF bitstream, not the VHF one, and it needs a' +
+				' locked GPS 1PPS. The admin GPS tab says which of those is missing right now. "User' +
+				' enabled?" above is what turns the panel off to non-local users.'
+			), 40
+		);
+
+	ext_config_html(tdoa, 'tdoa', 'TDoA', 'TDoA configuration', s);
 }

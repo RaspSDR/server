@@ -547,6 +547,22 @@ for (const delay of [0.37, 5, -2.5, 40]) {
     const wild = [ 1e-5, 1.1e-5, 0.9e-5, 5e-3, -5e-3 ];
     const cut = dsp.tdoa_summarize_lags(wild);
     assert.ok(Math.abs(cut.mean_s - 1e-5) < 1e-6 && cut.count === 3, JSON.stringify(cut));
+
+    // Windows that agree to the last bit are the clean case, not an empty one. Two
+    // GPS-locked receivers watching one wavefront give exactly that, and a 3-sigma
+    // clip against a spread of zero called every window an outlier: with three
+    // receivers on a synthetic wavefront it discarded all seven windows of one pair,
+    // and the pair was then reported as having no usable lag.
+    const exact = dsp.tdoa_summarize_lags([ 2e-5, 2e-5, 2e-5, 2e-5, 2e-5, 2e-5, 2e-5 ]);
+    assert.strictEqual(exact.count, 7, JSON.stringify(exact));
+    assert.strictEqual(exact.mean_s, 2e-5);
+    assert.strictEqual(exact.spread_s, 0);
+    assert.ok(!exact.ambiguous && exact.groups.length === 0, JSON.stringify(exact));
+    // and the count still means the windows the answer is made of when there are not
+    // enough of them to have one
+    // ... and when nothing survives the cut, the count says nothing survived: it is
+    // the number the answer is made of, not the number of windows that were tried
+    assert.strictEqual(dsp.tdoa_summarize_lags([ 1e-5, 5e-3, -5e-3, 9e-3 ]).count, 0);
 }
 
 // ---- distances on the same sphere the reference uses ----

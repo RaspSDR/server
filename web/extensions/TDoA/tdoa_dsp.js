@@ -549,7 +549,12 @@ function tdoa_summarize_lags(lags, opts)
 		std = Math.sqrt(vs / (sel.length - 1));
 		var changed = false;
 		for (i = 0; i < v.length; i++) {
-			var in2 = Math.abs(v[i] - mean) < o.nsigma * std;
+			// A spread of zero is not a spread of no confidence. Windows that agree to
+			// the last bit are what a clean pair of GPS-locked receivers gives, and
+			// nsigma * 0 would call every one of them an outlier: measured with three
+			// receivers on a synthetic wavefront, that discarded all seven windows of
+			// one pair and the panel then reported a two-station group.
+			var in2 = (std > 0)? Math.abs(v[i] - mean) < o.nsigma * std : v[i] === mean;
 			if (in2 != keep[i]) { keep[i] = in2; changed = true; }
 		}
 		if (!changed) break;
@@ -557,13 +562,16 @@ function tdoa_summarize_lags(lags, opts)
 
 	var kept = [];
 	for (i = 0; i < v.length; i++) if (keep[i]) kept.push(v[i]);
+
+	// the count is the number the result is made of, including when the answer is
+	// that there is not enough of it to have one
+	res.count = kept.length;
 	if (kept.length < 2) { res.keep = keep; return res; }
 
 	var m2 = 0;
 	for (q = 0; q < kept.length; q++) m2 += kept[q];
 	m2 /= kept.length;
 
-	res.count = kept.length;
 	res.mean_s = m2;
 	res.spread_s = std_of(kept);
 	res.keep = keep;

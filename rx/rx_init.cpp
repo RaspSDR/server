@@ -233,19 +233,13 @@ void update_vars_from_config(bool called_at_init) {
     cfg_string_free(s);
 
 
-    // TDoA extension related
+    // The TDoA panel runs in the browser and talks to no service, so the only
+    // TDoA settings left are the extension's own config namespace and the channel
+    // cap the receiver offers samplers (tdoa_nchans, below). The upstream
+    // "tdoa.server" URL and its "tdoa.server_url" migration named a service that
+    // does not resolve and that nothing in this tree reads, so they are gone; a
+    // card that still carries the key simply has an unused entry.
     cfg_default_object("tdoa", "{}", &update_cfg);
-    // FIXME: switch to using new SSL version of TDoA service at some point: https://tdoa2.kiwisdr.com
-    // workaround to prevent collision with 1st-level "server_url" until we can fix cfg code
-    if ((s = cfg_string("tdoa.server_url", NULL, CFG_OPTIONAL)) != NULL) {
-        cfg_set_string("tdoa.server", s);
-        cfg_string_free(s);
-        cfg_rem_string("tdoa.server_url");
-        update_cfg = true;
-    }
-    else {
-        cfg_default_string("tdoa.server", "http://tdoa.rx-888.com", &update_admcfg);
-    }
 
 
     // fix any broken UTF-8 sequences via cfg_default_string()

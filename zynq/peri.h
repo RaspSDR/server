@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sample_clock.h"
+#include "gps/gps_time.h"
 
 #include <sys/wait.h>
 
@@ -63,6 +64,17 @@ extern bool fpga_sample_stamp(sample_stamp_t* stamp);
 // How far ahead of the reader the RX DMA may run before samples start being
 // overwritten. Zero on a platform that has no sample clock to report.
 extern u4_t fpga_rx_lag_limit();
+
+// What the kernel recorded for the last 1PPS edge the FPGA produced: the time it
+// was seen and the edge count. The PPS subsystem stamps the edge with the system
+// clock that chrony holds to that same edge, so this is the only available
+// second that does not have to wait for a serial report to arrive. FALSE when
+// there is no such record: no PPS input, an edge not yet seen, or a platform
+// without a PPS device at all.
+//
+// The sysfs attribute is read rather than /dev/pps0 because the latter can only
+// be watched by one client, and on the receiver it is gpsd's.
+extern bool fpga_pps_edge(pps_edge_t* edge);
 
 extern int fpga_set_antenna(int mask);
 extern int fpga_set_pga(bool enabled);

@@ -114,6 +114,14 @@ u4_t fpga_rx_lag_limit()
     return 0;
 }
 
+// There is no PPS input to timestamp, so no second can be named for an edge and
+// the IQ stream stays unstamped here -- as it does on a receiver with no antenna.
+bool fpga_pps_edge(pps_edge_t* edge)
+{
+    (void) edge;
+    return false;
+}
+
 uint64_t fpga_read_pps()
 {
     return static_cast<uint64_t>(ADC_CLOCK_TYP);

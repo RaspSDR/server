@@ -338,6 +338,39 @@ u4_t fpga_rx_lag_limit() {
     return RX_DMA_RING_WORDS + RX_DMA_FIFO_WORDS + RX_DMA_BURST_WORDS;
 }
 
+// The kernel's record of the last 1PPS edge, as the PPS subsystem regenerates it
+// at every edge. This is the same attribute chrony reads to hold the system clock
+// to the edge, which is what makes the second it names the one the ticks of that
+// edge are measured in.
+#define PPS_ASSERT_PATH "/sys/class/pps/pps0/assert"
+
+bool fpga_pps_edge(pps_edge_t* edge) {
+    if (edge == NULL)
+        return false;
+
+    FILE* f = fopen(PPS_ASSERT_PATH, "r");
+    if (f == NULL) {
+        // A receiver with no PPS device reports this through the sample clock
+        // state every second; saying it once in the log is for the operator who
+        // is reading the log instead of the status page.
+        static bool warned = false;
+        if (!warned) {
+            lprintf("read %s failed: %s\n", PPS_ASSERT_PATH, strerror(errno));
+            warned = true;
+        }
+        return false;
+    }
+
+    char line[128];
+    bool read_ok = (fgets(line, sizeof(line), f) != NULL);
+    fclose(f);
+
+    if (!read_ok)
+        return false;
+
+    return pps_edge_parse(line, edge);
+}
+
 uint64_t fpga_read_pps() {
     uint32_t pps;
     int rc;

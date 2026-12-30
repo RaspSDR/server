@@ -4,6 +4,8 @@
 #include "gps/gps_time.h"
 #include "sample_clock.h"
 
+#include <string.h>
+
 // The GPS stamp the server puts in each sound-stream IQ packet, as a TDoA
 // consumer reads it (snd_pkt_iq_t.h in rx/rx_sound.h).
 //
@@ -117,4 +119,24 @@ static inline int iq_stamp_tdoa_channels(int configured, int rx_chans, bool gps_
         return -1;
 
     return configured;
+}
+
+// Which connections the offer above applies to.
+//
+// A sampler says who it is with "SET ident_user=", and that name is the only
+// thing that separates it from an ordinary listener: it is what makes the
+// tdoa_nchans limit bind on it, and what makes it show up in the owner's TDoA
+// user count. So the rule has to cover every caller that samples -- the external
+// service ("TDoA_service") and the browser panel ("TDoA-panel") -- or a panel
+// taking several channels of a receiver looks, to that receiver's owner, like a
+// handful of ordinary listeners.
+//
+// A prefix match, deliberately: anyone who names themselves TDoA is claiming to
+// be a sampler, and the effect of believing them is that the TDoA limit binds
+// them. It is not a way around the limit.
+#define IQ_STAMP_TDOA_IDENT "TDoA"
+
+static inline bool iq_stamp_tdoa_ident(const char* ident_user) {
+    return ident_user &&
+        strncmp(ident_user, IQ_STAMP_TDOA_IDENT, sizeof(IQ_STAMP_TDOA_IDENT) - 1) == 0;
 }

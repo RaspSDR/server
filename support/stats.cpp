@@ -387,11 +387,12 @@ static void called_every_second() {
 
         // TDoA connection detection and limiting
         //
-        // Can only distinguish the TDoA service at the time the kiwirecorder identifies itself.
-        // If a match and the limit is exceeded then kick the connection off immediately.
-        // This identification is typically sent right after initial connection is made.
+        // Can only distinguish a TDoA sampler at the time it identifies itself, whether
+        // it is the external service or the browser panel. If a match and the limit is
+        // exceeded then kick the connection off immediately. This identification is
+        // typically sent right after initial connection is made.
 
-        if (!c->kick && c->ident_user && kiwi_str_begins_with(c->ident_user, "TDoA_service")) {
+        if (!c->kick && iq_stamp_tdoa_ident(c->ident_user)) {
             // The same rule /status publishes, so a service that read "12
             // channels here" a moment ago is not then handed unstamped IQ. The
             // -1 it gets back means "this receiver is not sampling for TDoA right
@@ -402,9 +403,9 @@ static void called_every_second() {
                 admcfg_bool("GPS_tstamp", NULL, CFG_REQUIRED),
                 sample_clock_state(), sample_clock_pps_state());
             int tdoa_users = rx_count_server_conns(TDOA_USERS);
-            cprintf(c, "TDoA_service tdoa_users=%d >? tdoa_ch=%d %s\n", tdoa_users, tdoa_ch, (tdoa_users > tdoa_ch) ? "T(DENY)" : "F(OKAY)");
+            cprintf(c, "TDoA sampler tdoa_users=%d >? tdoa_ch=%d %s\n", tdoa_users, tdoa_ch, (tdoa_users > tdoa_ch) ? "T(DENY)" : "F(OKAY)");
             if (tdoa_users > tdoa_ch) {
-                clprintf(c, "TDoA_service was denied connection: %s (%s) %s \"%s\"\n",
+                clprintf(c, "TDoA sampler was denied connection: %s (%s) %s \"%s\"\n",
                     (tdoa_ch == -1) ? "the IQ stream is not currently stamped" : "the TDoA channel limit is reached",
                     sample_clock_reason_name(sample_clock_state()), c->remote_ip, c->ident_user);
                 send_msg(c, SM_NO_DEBUG, "MSG too_busy=%d", tdoa_ch);

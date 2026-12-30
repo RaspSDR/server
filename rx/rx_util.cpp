@@ -23,6 +23,7 @@ Boston, MA  02110-1301, USA.
 #include "mode.h"
 #include "rx.h"
 #include "rx_cmd.h"
+#include "iq_stamp.h"
 #include "rx_util.h"
 #include "mem.h"
 #include "misc.h"
@@ -265,7 +266,7 @@ int rx_count_server_conns(conn_count_e type, u4_t flags, conn_t* our_conn) {
             sound = false;
 
         if (type == TDOA_USERS) {
-            if (sound && c->ident_user && kiwi_str_begins_with(c->ident_user, "TDoA_service"))
+            if (sound && iq_stamp_tdoa_ident(c->ident_user))
                 users++;
         }
         else if (type == EXT_API_USERS) {

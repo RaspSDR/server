@@ -191,6 +191,28 @@ int main() {
     chans = iq_stamp_tdoa_channels(-1, 12, true, SAMPLE_CLOCK_OK, SAMPLE_CLOCK_PPS_SKIP);
     REQUIRE(chans == -1);
 
+
+    // ---- which connections that offer is enforced against ----
+    //
+    // A connection is treated as a TDoA sampler, and limited to tdoa_nchans, only
+    // if its "SET ident_user=" name is recognised as one. The browser panel opens
+    // its own sound streams and names itself, so if the rule only matched the
+    // external service's name the panel could take channel after channel and each
+    // would be counted as an ordinary listener. An unrecognised name is not a
+    // loophole in the other direction either: it just means an ordinary listener.
+    REQUIRE(iq_stamp_tdoa_ident("TDoA_service"));
+    REQUIRE(iq_stamp_tdoa_ident("TDoA_service/1.2"));
+    REQUIRE(iq_stamp_tdoa_ident("TDoA-panel"));
+    REQUIRE(iq_stamp_tdoa_ident("TDoA"));
+
+    REQUIRE(!iq_stamp_tdoa_ident(NULL));
+    REQUIRE(!iq_stamp_tdoa_ident(""));
+    // not a prefix match in the wrong direction, and the name is case-sensitive
+    REQUIRE(!iq_stamp_tdoa_ident("My TDoA panel"));
+    REQUIRE(!iq_stamp_tdoa_ident("panel TDoA"));
+    REQUIRE(!iq_stamp_tdoa_ident("tdoa_service"));
+    REQUIRE(!iq_stamp_tdoa_ident("kiwirecorder"));
+
     printf("PASS iq_stamp\n");
     return 0;
 }

@@ -573,9 +573,10 @@ The Vivado design and the kernel driver live in the parent image repository
   come from is at the right absolute second.
   A fourth value, `tdoa_ch=`, is what the TDoA service samples by: the number of
   channels the receiver offers, or `-1` for "do not sample me". `iq_stamp_tdoa_channels()`
-  in `rx/iq_stamp.h` derives it, and `support/stats.cpp` admits a connection whose
-  identity begins `TDoA_service` on the same call, so the offer and the admission
-  cannot disagree. It is -1 unless the admin `GPS_tstamp` switch is on and both
+  in `rx/iq_stamp.h` derives it, and `support/stats.cpp` admits a connection on the
+  same call when `iq_stamp_tdoa_ident()` recognizes its `SET ident_user=` name
+  (`TDoA_service` for the external sampler, `TDoA-panel` for the browser panel), so
+  the offer, the channel limit and the owner's TDoA user count cannot disagree. It is -1 unless the admin `GPS_tstamp` switch is on and both
   sample clock states are `locked`: a receiver that is not stamping must not offer
   channels, because the service cross-correlates the stamps in the IQ packets and
   cannot tell from the packets themselves that they measure nothing.

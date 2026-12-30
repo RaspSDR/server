@@ -287,6 +287,17 @@ test('a station that cannot stamp never opens a socket', async () => {
     assert.strictEqual(dep.sockets.length, 0);
 });
 
+// The receiver decides whether a connection is a TDoA sampler -- and therefore
+// whether the tdoa_nchans limit binds it and whether it counts in the owner's
+// TDoA user number -- from the name in "SET ident_user=" (iq_stamp_tdoa_ident()
+// in rx/iq_stamp.h, applied in support/stats.cpp and rx/rx_util.cpp). If this
+// panel's name stopped matching that rule its streams would be ordinary
+// listeners to the receiver that was carrying them.
+test('the name the panel connects as is one the receiver treats as a TDoA sampler', () => {
+    assert.ok(typeof CFG.ident == 'string' && CFG.ident.length > 0);
+    assert.strictEqual(CFG.ident.slice(0, 4), 'TDoA', CFG.ident);
+});
+
 test('the setup commands the server waits for are all sent', async () => {
     const dep = make_dep();
     dep.status['http://a:8073'] = status_body({});

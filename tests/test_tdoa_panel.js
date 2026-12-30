@@ -109,18 +109,33 @@ function gps_ms(week_sec) {
 
 // ---- the fake receivers ----
 
-// A socket that delivers `n` blocks of the station's wavefront as soon as it opens.
-// `t0` is the axis time of the session's first sample, in the panel's aligned scale.
+// A socket that delivers `n` blocks of the station's wavefront once the page has
+// authenticated. `t0` is the axis time of the session's first sample, in the
+// panel's aligned scale.
+//
+// The order is the receiver's: "SET auth" first, answered "MSG badp=0", and only
+// then the setup commands and the data pump (rx/rx_cmd.cpp drops everything
+// before badp=0). spec.badp overrides the answer for the cases that need a
+// refusal.
 function fake_wave(dep, url, spec) {
     const ws = {
         url, sent: [], open: false, closed: false, binaryType: '',
-        send(s) { ws.sent.push(s); },
+        send(s) {
+            ws.sent.push(s);
+            if (s.indexOf('SET auth ') !== 0 || ws.auth_answered) return;
+            ws.auth_answered = true;
+            const code = (spec.badp === undefined) ? 0 : spec.badp;
+            Promise.resolve().then(() => {
+                if (ws.closed || !ws.onmessage) return;
+                ws.onmessage({ data: `MSG badp=${code}` });
+                if (code === 0) ship();
+            });
+        },
         close() { ws.closed = true; if (ws.onclose) ws.onclose(); }
     };
     dep.sockets.push(ws);
-    Promise.resolve().then(() => {
-        if (ws.closed || !ws.onopen) return;
-        ws.onopen();
+
+    function ship() {
         if (spec.rate !== false)
             ws.onmessage({ data: `MSG audio_init=0 audio_rate=${spec.rate || 12000} sample_rate=${spec.rate || 12000}.000000` });
         const rate = spec.rate || 12000;
@@ -130,6 +145,11 @@ function fake_wave(dep, url, spec) {
                                            delay: spec.delay,
                                            last: spec.last_fixed === undefined ? b % 24 : spec.last_fixed }) });
         }
+    }
+
+    Promise.resolve().then(() => {
+        if (ws.closed || !ws.onopen) return;
+        ws.onopen();
     });
     return ws;
 }

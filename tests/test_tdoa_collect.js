@@ -64,16 +64,36 @@ function iq_packet(o) {
 // cases (a station in another rate mode, a silent station, a station that started
 // late, a receiver that will not say its rate) ordinary setup rather than a fight
 // with the microtask queue.
+// A receiver answers "SET auth" with "MSG badp=<code>" and ships data only for a
+// connection it authenticated (rx/rx_cmd.cpp drops every other command until it
+// does), so this fake does the same. dep.auth(url, ws) is the receiver's policy:
+// a number is the code it answers with, 'none' is a receiver that never answers.
+//
+// The policy is re-asked at every command the page sends while the answer is
+// outstanding, which is what lets a case say "this receiver takes a round trip to
+// answer" instead of only "answers now" or "never".
 function fake_ws(dep, url) {
     const ws = {
         url, sent: [], open: false, closed: false, binaryType: '',
-        send(s) { ws.sent.push(s); },
+        send(s) {
+            ws.sent.push(s);
+            if (s.indexOf('SET auth ') === 0) ws.auth_requested = true;
+            if (!ws.auth_requested || ws.auth_answered) return;
+            const code = (typeof dep.auth == 'function') ? dep.auth(url, ws) : 0;
+            if (code === 'none') return;
+            ws.auth_answered = true;
+            Promise.resolve().then(() => {
+                if (ws.closed || !ws.onmessage) return;
+                ws.onmessage({ data: `MSG badp=${code}` });
+                if (code === 0) ship();
+            });
+        },
         close() { ws.closed = true; if (ws.onclose) ws.onclose(); }
     };
     dep.sockets.push(ws);
-    Promise.resolve().then(() => {
-        if (ws.closed || !ws.onopen) return;
-        ws.onopen();
+
+    function ship() {
+        if (ws.closed || !ws.onmessage) return;
         const rate = (dep.rate && dep.rate(url)) || 12000;
         const n = (dep.n && dep.n(url)) || 0;
         if (n <= 0) return;
@@ -83,6 +103,11 @@ function fake_ws(dep, url) {
         const zero = !!(dep.zero && dep.zero(url));
         for (let i = 0; i < n; i++)
             ws.onmessage({ data: iq_packet({ sec: t0 + i * BS / rate, seq: i, zero, last: i % 24 }) });
+    }
+
+    Promise.resolve().then(() => {
+        if (ws.closed || !ws.onopen) return;
+        ws.onopen();
     });
     return ws;
 }
@@ -661,6 +686,143 @@ test('a group of two is refused before anything is computed', async () => {
     const res = await ctx.tdoa_collect_run(g, { collect_s: 1, status_poll_s: 1 });
     assert.strictEqual(res.ok, false);
     assert.ok(/fewer than three receivers/.test(res.accept), res.accept);
+});
+
+// ---------------------------------------------------------------- authenticating
+//
+// The receiver accepts no command other than auth, options and keepalive until the
+// connection is authenticated, and then drops the rest (rx/rx_cmd.cpp). A client
+// that skips the exchange leaves a socket that looks healthy, never times out from
+// the client's side and never delivers one sample: the failure is invisible unless
+// the client asks for badp= and reports what came back.
+
+test('the panel authenticates before it asks the receiver for anything else', async () => {
+    const dep = make_dep();
+    dep.status['http://a:8073'] = status_body({});
+    const g = group_with(dep, [{ origin: 'http://a:8073', freq_khz: 7750 }]);
+    const st = g.stations[0];
+    await st.read_status();
+    const ws = await open_socket(st, dep);
+
+    assert.strictEqual(ws.sent[0], 'SET auth t=kiwi p=#', ws.sent.join('\n'));
+    const auth_at = ws.sent.indexOf(ws.sent[0]);
+    for (const need of ['SET ident_user=', 'SET mod=', 'SET agc=', 'SET AR OK', 'SET little-endian',
+                        'SERVER DE CLIENT']) {
+        const at = ws.sent.findIndex(s => s.indexOf(need) === 0);
+        assert.ok(at > auth_at, `${need} at ${at}, auth at ${auth_at}: ${ws.sent.join('\n')}`);
+    }
+    assert.strictEqual(st.authed, true);
+    assert.strictEqual(st.badp, 0);
+});
+
+test("the panel's copy of the badp codes matches the receiver's", () => {
+    // reading the header rather than the numbers: a code that drifts turns a
+    // refusal into an acceptance, or reports a password problem as a mystery
+    const header = fs.readFileSync(path.join(__dirname, '../rx/rx_cmd.h'), 'utf8');
+    const found = {};
+    for (const m of header.matchAll(/^#define\s+(BADP_[A-Z_]+)\s+(\d+)$/gm))
+        found[parseInt(m[2], 10)] = m[1];
+    const header_codes = Object.keys(found).map(Number).sort((x, y) => x - y);
+    const panel_codes = Object.keys(ctx.tdoa_badp).map(Number).sort((x, y) => x - y);
+    assert.ok(header_codes.length >= 8, `BADP_ defines found in rx/rx_cmd.h: ${header_codes}`);
+    assert.deepStrictEqual(panel_codes, header_codes,
+        `panel ${panel_codes} vs rx/rx_cmd.h ${header_codes}`);
+    assert.strictEqual(ctx.tdoa_badp[0], 'ok');
+    for (const c of header_codes.slice(1))
+        assert.ok(typeof ctx.tdoa_badp[c] == 'string' && ctx.tdoa_badp[c].length > 0, `code ${c}`);
+});
+
+test('a password the operator gave is sent percent-encoded and never reported back', async () => {
+    const dep = make_dep();
+    dep.status['http://a:8073'] = status_body({});
+    const g = ctx.tdoa_group(dep, { pwd: 'p&ss w#rd' });
+    g.add('http://a:8073', { freq_khz: 7750 });
+    const st = g.stations[0];
+    await st.read_status();
+    const ws = await open_socket(st, dep);
+
+    // 'p=#' means "no password" to the receiver, so an encoded '#' is the only way
+    // to offer one that contains it
+    assert.strictEqual(ws.sent[0], 'SET auth t=kiwi p=p%26ss%20w%23rd', ws.sent.join('\n'));
+    const info = st.info();
+    assert.strictEqual(JSON.stringify(info).indexOf('p&ss'), -1, JSON.stringify(info));
+    assert.strictEqual(info.authed, true);
+});
+
+test('a station the receiver declines says why in the receiver\'s own terms', async () => {
+    const codes = [
+        [1, /try again/], [2, /deciding whether this connection is local/],
+        [3, /does not accept this connection from its address/],
+        [4, /no admin password set/], [5, /more than one connection/],
+        [6, /updating its database/], [7, /admin connection is already open/]
+    ];
+    for (const [code, expected] of codes) {
+        const dep = make_dep();
+        dep.auth = () => code;
+        dep.status['http://a:8073'] = status_body({});
+        const g = group_with(dep, [{ origin: 'http://a:8073', freq_khz: 7750 }]);
+        const res = await ctx.tdoa_collect_run(g, { collect_s: 1, status_poll_s: 1 });
+        const info = res.stations[0];
+        assert.strictEqual(info.state, 'refused', `badp=${code}: ${JSON.stringify(info)}`);
+        assert.strictEqual(info.badp, code, `badp=${code}: ${info.reason}`);
+        assert.ok(expected.test(info.reason), `badp=${code}: ${info.reason}`);
+        assert.strictEqual(info.packets, 0, `badp=${code} still collected`);
+        assert.strictEqual(res.axes.length, 0, `badp=${code} joined the group`);
+    }
+});
+
+test('a badp code this panel does not know is reported as the number', async () => {
+    const dep = make_dep();
+    dep.auth = () => 42;
+    dep.status['http://a:8073'] = status_body({});
+    const g = group_with(dep, [{ origin: 'http://a:8073', freq_khz: 7750 }]);
+    const res = await ctx.tdoa_collect_run(g, { collect_s: 1, status_poll_s: 1 });
+    assert.strictEqual(res.stations[0].state, 'refused');
+    assert.ok(/badp=42/.test(res.stations[0].reason), res.stations[0].reason);
+});
+
+test('a receiver that never answers SET auth is reported as that, not as silence', async () => {
+    const dep = make_dep();
+    dep.auth = () => 'none';
+    dep.n = () => 24;
+    dep.status['http://a:8073'] = status_body({});
+    const g = group_with(dep, [{ origin: 'http://a:8073', freq_khz: 7750 }]);
+    const res = await ctx.tdoa_collect_run(g, { collect_s: 1, status_poll_s: 1, stall_s: 1 });
+    const info = res.stations[0];
+    assert.strictEqual(info.state, 'refused', JSON.stringify(info));
+    assert.ok(/never answered "SET auth"/.test(info.reason), info.reason);
+    assert.strictEqual(info.packets, 0, JSON.stringify(info));
+    // the panel kept the connection alive while it waited, which is the only thing
+    // that keeps the receiver from dropping it as a hung connection
+    assert.ok(dep.sockets[0].sent.filter(s => s === 'SET keepalive').length >= 1,
+        dep.sockets[0].sent.join('\n'));
+});
+
+test('a station whose receiver answers late is kept, not judged at the moment the socket opened', async () => {
+    // A real receiver takes a round trip to answer the auth and start the data
+    // pump. Refusing a station for having no samples right after connect reads a
+    // working receiver as a silent one, and is what this pins.
+    const dep = make_dep();
+    dep.n = () => 24;
+    dep.auth = (url, ws) => (ws.sent.filter(s => s === 'SET keepalive').length >= 1) ? 0 : 'none';
+    dep.status['http://a:8073'] = status_body({});
+    const g = group_with(dep, [{ origin: 'http://a:8073', freq_khz: 7750 }]);
+    const res = await ctx.tdoa_collect_run(g, { collect_s: 2, status_poll_s: 1, stall_s: 8 });
+    const info = res.stations[0];
+    assert.strictEqual(info.state, 'streaming', JSON.stringify(info));
+    assert.ok(info.packets > 0, JSON.stringify(info));
+});
+
+test('a station that streamed and then went quiet is stale, not refused', async () => {
+    const dep = make_dep();
+    dep.n = () => 4;
+    dep.status['http://a:8073'] = status_body({});
+    const g = group_with(dep, [{ origin: 'http://a:8073', freq_khz: 7750 }]);
+    const res = await ctx.tdoa_collect_run(g, { collect_s: 3, status_poll_s: 1, stall_s: 1 });
+    const info = res.stations[0];
+    assert.strictEqual(info.state, 'stale', JSON.stringify(info));
+    assert.ok(/no samples for 1 s/.test(info.reason), info.reason);
+    assert.ok(info.packets > 0, JSON.stringify(info));
 });
 
 // ---------------------------------------------------------------- runner

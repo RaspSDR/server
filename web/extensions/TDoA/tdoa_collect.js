@@ -9,10 +9,14 @@
 // - /status is readable cross origin: every AJAX response carries
 //   "Access-Control-Allow-Origin: *" (web/web.cpp), so the panel can ask a remote
 //   receiver what it is able to do before spending one of its channels.
-// - a sound stream needs no authkey. Admission (rx/rx_server.cpp) checks the ip
-//   blacklist, the down state and channel availability only; the one-time authkey
-//   is for the admin AJAX uploads and for "SET get_authkey" (rx/rx_cmd.cpp), which
-//   an admin connection answers.
+// - the connection has to authenticate before the receiver accepts anything else.
+//   rx/rx_cmd.cpp: "SECURITY: we accept no incoming commands besides auth, options
+//   and keepalive until auth is successful", so mode/agc/AR-OK sent before it are
+//   dropped and CMD_ALL is never satisfied -- the socket stays open, no sample ever
+//   arrives and nothing on the wire says why. The client sends "SET auth t=kiwi
+//   p=<pwd>" and the receiver answers "MSG badp=<code>"; BADP_OK (rx/rx_cmd.h) is
+//   the only code that opens it. This is not the one-time authkey, which is for the
+//   admin AJAX uploads and "SET get_authkey" (an admin connection only).
 // - the streams of one session are linked by the tstamp in the URL, and bit 62
 //   (NEW_TSTAMP_SPACE, rx/rx_util.h) tells the server to skip its ip matching. A
 //   second SND with the same tstamp at the same receiver is refused as a duplicate,
@@ -87,6 +91,16 @@ var tdoa_collect = {
 	// it goes into "SET ident_user=", which the server reads to the end of the line
 	ident: 'TDoA-panel',
 
+	// the connection type the panel authenticates as. Never 'admin': the panel takes
+	// a listening channel and needs nothing else (rx/rx_cmd.cpp refuses a sound
+	// stream that authenticates as anything but kiwi/prot/admin anyway)
+	auth_type: 'kiwi',
+
+	// the password to offer a receiver that asks for one, for stations the page has
+	// no session with. '' means "send no password", which is what the browser client
+	// sends for an open receiver (web/extensions/ext.js: p=#)
+	pwd: '',
+
 	// a /status body is a few hundred bytes; anything much bigger is an error page
 	max_status_bytes: 16384
 };
@@ -97,6 +111,13 @@ function tdoa_cfg(cfg)
 	for (k in tdoa_collect) o[k] = tdoa_collect[k];
 	for (k in (cfg || {})) o[k] = cfg[k];
 	return o;
+}
+
+// the override rule the collect run uses for collect_s and status_poll_s: a
+// run-level number wins, otherwise the configured one
+function tdoa_stall_s(cfg, stall_s)
+{
+	return (stall_s > 0)? stall_s : cfg.stall_s;
 }
 
 // one station's ring capacity, in blocks
@@ -153,6 +174,21 @@ function tdoa_status_room(fields)
 	if (users >= max) return { room: false, why: 'receiver is at its user limit ' + users + '/' + max };
 	return { room: true, why: users + '/' + max };
 }
+
+// The receiver's answer to "SET auth", as rx/rx_cmd.cpp sends it. The numbers are
+// the BADP_ constants in rx/rx_cmd.h; tests/test_tdoa_collect.js reads that header
+// and fails if this copy drifts, because a wrong number here turns a refusal into a
+// success or the other way round.
+var tdoa_badp = {
+	0: 'ok',
+	1: 'the receiver asked this connection to try again',
+	2: 'the receiver is still deciding whether this connection is local',
+	3: 'the receiver does not accept this connection from its address',
+	4: 'the receiver has no admin password set',
+	5: 'the receiver does not allow more than one connection',
+	6: 'the receiver is updating its database',
+	7: 'an admin connection is already open there'
+};
 
 // A station origin is a scheme, a host and an optional port: nothing else. A path, a
 // query or a userinfo section here would either be a typo or someone else's URL.
@@ -284,6 +320,12 @@ function tdoa_station(g, origin, opts)
 		freq_khz: (typeof o.freq_khz == 'number' && isFinite(o.freq_khz))? o.freq_khz : NaN,
 		tstamp: o.tstamp || null,
 
+		// what to answer a receiver that wants a password. Reported nowhere: it is a
+		// secret, and the station's reason says only that the receiver refused
+		pwd: (typeof o.pwd == 'string')? o.pwd : (cfg.pwd || ''),
+		authed: false,
+		badp: null,
+
 		// init -> status (can stamp, has a channel) -> ready (socket open) ->
 		// streaming; refused/stale/closed say why in reason
 		state: 'init',
@@ -307,6 +349,18 @@ function tdoa_station(g, origin, opts)
 	{
 		st.sent.push(s);
 		if (st.ws) st.ws.send(s);
+	};
+
+	// First, and alone: until the receiver answers badp=0 it drops every other
+	// command this connection sends. The password is percent-encoded because the
+	// server sscanf()s the field and then URL-decodes it, so an unencoded space or
+	// '&' would end the command early; '' is sent as the '#' the browser client uses
+	// for an open receiver.
+	st.send_auth = function()
+	{
+		var enc = encodeURIComponent(st.pwd || '');
+		st.sent_command('SET auth t=' + cfg.auth_type + ' p=' + (enc != ''? enc : '#'));
+		return st;
 	};
 
 	// The five commands CMD_ALL is made of, plus the two that decide how the samples
@@ -359,6 +413,22 @@ function tdoa_station(g, origin, opts)
 				if (st.ws && (st.state == 'ready' || st.state == 'streaming')) {
 					st.sent_command('SET AR OK in=' + hz + ' out=' + hz);
 				}
+			}
+			else if (name == 'badp') {
+				// the whole of the auth answer: nothing else this connection sends
+				// will be believed until this says 0
+				var code = parseInt(val, 10);
+				st.badp = (isNaN(code))? null : code;
+				if (st.authed) continue;
+				if (code !== 0) {
+					refuse('the receiver refused this connection: ' +
+					       (tdoa_badp[code] || ('badp=' + val)));
+					continue;
+				}
+				st.authed = true;
+				// only now does the receiver accept the rest, and the data pump only
+				// starts for this channel once CMD_ALL is complete
+				if (st.ws && st.state == 'ready') st.send_setup();
 			}
 			else if (name == 'too_busy') refuse('the receiver has no channel free (too_busy=' + val + ')');
 			else if (name == 'exclusive_use') refuse('the receiver is locked for exclusive use');
@@ -488,7 +558,9 @@ function tdoa_station(g, origin, opts)
 			ws.onopen = function() {
 				st.opened_ms = dep.now();
 				st.state = 'ready';
-				st.send_setup();
+				// not the setup: the receiver would drop it. Everything else goes out
+				// when badp=0 comes back (st.note_text)
+				st.send_auth();
 				if (!settled) { settled = true; resolve(st); }
 			};
 			ws.onmessage = function(ev) {
@@ -511,10 +583,41 @@ function tdoa_station(g, origin, opts)
 		});
 	};
 
-	st.stalled = function()
+	// stall_s is a parameter rather than cfg.stall_s because a collect run can be
+	// told to give up sooner than the panel default, and it has to judge the
+	// stations and report the reason with the same number.
+	st.stalled = function(stall_s)
 	{
-		if (st.state != 'streaming' || st.last_packet_ms === null) return false;
-		return (dep.now() - st.last_packet_ms) > cfg.stall_s * 1000;
+		// a station that authenticated but never started streaming is as unusable as
+		// one that stopped: measure from the first packet if there was one, and from
+		// the socket opening if there never was
+		if (st.state != 'streaming' && st.state != 'ready') return false;
+		var since = (st.last_packet_ms !== null)? st.last_packet_ms : st.opened_ms;
+		if (since === null) return false;
+		return (dep.now() - since) > tdoa_stall_s(cfg, stall_s) * 1000;
+	};
+
+	// Give up on a station that stopped producing, in its own words: a connection the
+	// receiver never answered is not the same failure as one that answered and then
+	// went quiet, and an operator reading the report has to be able to tell them apart.
+	// timed is true when the station is dropped for going quiet for stall_s and
+	// false when the collection simply ended with the station silent.
+	st.stalled_out = function(stall_s, timed)
+	{
+		if (st.state == 'refused' || st.state == 'stale' || st.state == 'closed') return st;
+		// a station that streamed and then went quiet is stale (its blocks are
+		// already in the ring); one that never streamed was never in the group
+		st.state = (st.packets > 0)? 'stale': 'refused';
+		if (!st.reason) {
+			if (!st.authed)
+				st.reason = 'the receiver never answered "SET auth" with badp=';
+			else if (timed)
+				st.reason = 'no samples for ' + tdoa_stall_s(cfg, stall_s) + ' s';
+			else
+				st.reason = 'no samples arrived';
+		}
+		st.close();
+		return st;
 	};
 
 	// the axis for this station: blocks -> a time for every sample
@@ -533,6 +636,7 @@ function tdoa_station(g, origin, opts)
 		var cap = tdoa_ring_blocks(cfg, st.nominal_rate);
 		return {
 			name: st.name, origin: st.origin, state: st.state, reason: st.reason,
+			authed: st.authed, badp: st.badp,
 			freq_khz: st.freq_khz, tdoa_ch: st.tdoa_ch, sw_version: st.sw_version,
 			nominal_rate: st.nominal_rate, blocks: st.blocks.length, ring_blocks: cap,
 			packets: st.packets, ignored: st.ignored, bad: st.bad, bad_example: st.bad_example,
@@ -683,6 +787,7 @@ function tdoa_collect_run(g, opts)
 	var o = opts || {}, cfg = g.cfg, dep = g.dep;
 	var collect_s = (o.collect_s > 0)? o.collect_s : cfg.collect_s;
 	var poll_ms = (o.status_poll_s > 0? o.status_poll_s : cfg.status_poll_s) * 1000;
+	var stall_s = tdoa_stall_s(cfg, o.stall_s);
 
 	var chain = Promise.resolve();
 	g.stations.forEach(function(st) {
@@ -695,35 +800,55 @@ function tdoa_collect_run(g, opts)
 	});
 
 	return chain.then(function() {
-		// an accepted socket that never produced a frame took a channel and gave
-		// nothing back; it is not in the group and says why
+		// A station whose /status declined it, or whose socket was never opened, is
+		// out before anything is spent polling it. A station whose socket opened is
+		// not judged here: the receiver has until stall_s to answer the auth and
+		// start the pump, and refusing it in the moment after the socket opened is
+		// how a working receiver reads as a silent one.
 		for (var i = 0; i < g.stations.length; i++) {
 			var st = g.stations[i];
-			if ((st.state == 'ready' || st.state == 'status') && st.packets === 0) {
-				if (st.state == 'ready') { st.state = 'refused'; st.reason = st.reason || 'no samples arrived'; }
-				st.close();
+			if (st.state == 'status' && st.packets === 0) st.close();
+		}
+
+		function check_stalls() {
+			for (var j = 0; j < g.stations.length; j++) {
+				var s2 = g.stations[j];
+				if (s2.stalled(stall_s)) s2.stalled_out(stall_s, true);
 			}
 		}
 
-		var polls = Math.max(1, Math.ceil(collect_s * 1000 / poll_ms));
-		function tick(left) {
-			if (left <= 0) return Promise.resolve();
+		var collect_ms = collect_s * 1000, elapsed = 0;
+		function tick() {
+			check_stalls();
+			if (elapsed >= collect_ms) return Promise.resolve();
+
 			var batch = Promise.resolve();
 			for (var i = 0; i < g.stations.length; i++) {
-				var st = g.stations[i];
-				if (st.state != 'streaming' && st.state != 'ready') continue;
-				batch = batch.then(tdoa_tick_station(st));
+				var st2 = g.stations[i];
+				if (st2.state != 'streaming' && st2.state != 'ready') continue;
+				batch = batch.then(tdoa_tick_station(st2));
 			}
+
+			// a step never overshoots the collection window, or a short collect_s
+			// would spend a whole poll interval past it and judge the stations at the
+			// wrong time
+			var step = Math.min(poll_ms, collect_ms - elapsed);
 			return batch.then(function() {
-				for (var j = 0; j < g.stations.length; j++) {
-					var s2 = g.stations[j];
-					if (s2.stalled()) { s2.state = 'stale'; s2.reason = 'no samples for ' + cfg.stall_s + ' s'; s2.close(); }
-				}
-				return (typeof dep.sleep_ms == 'function')? dep.sleep_ms(poll_ms): Promise.resolve();
-			}).then(function() { return tick(left - 1); });
+				return (typeof dep.sleep_ms == 'function')? dep.sleep_ms(step): Promise.resolve();
+			}).then(function() {
+				elapsed += step;
+				return tick();
+			});
 		}
-		return tick(polls);
+		return tick();
 	}).then(function() {
+		// an accepted socket that never produced a frame took a channel and gave
+		// nothing back; it is out of the group, and its reason says which half of
+		// the handshake failed
+		for (var i = 0; i < g.stations.length; i++) {
+			var st = g.stations[i];
+			if (st.state == 'ready' && st.packets === 0) st.stalled_out(stall_s, false);
+		}
 		g.stop();
 		return g.result(o);
 	});

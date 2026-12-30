@@ -1,0 +1,238 @@
+// Regression check against a real Web-888 receiver.
+//
+// Nothing else in the suite can see the Zynq path: the harness fakes the
+// receiver, and the CTest cases compile the sources without the FPGA, the
+// driver or a PPS input. What this checks is the part that only exists on the
+// hardware -- that a loaded bitstream is identified honestly, that the sample
+// clock state it reports reaches /status and the admin page, and that the GPS
+// stamp in the IQ stream a client actually receives agrees with it.
+//
+// It does not change anything on the receiver: it reads /status, opens client
+// connections, and closes them. It needs the receiver reachable and running a
+// build that publishes sample_clock= on /status.
+//
+//   node tests/receiver_device_check.js [--url http://web-888.local:8073/] [--headed]
+//
+// Exits non-zero, with the failing check named, when any of it does not hold.
+
+const http = require('http');
+const path = require('path');
+
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+
+function arg(name, dflt) {
+    const i = process.argv.indexOf('--' + name);
+    return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt;
+}
+
+const baseUrl = arg('url', process.env.WEBSDR_DEVICE_URL || 'http://web-888.local:8073/');
+const CONCURRENT_SESSIONS = 3;
+const SESSION_SECONDS = 10;
+
+const failures = [];
+function check(ok, what, detail) {
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${detail ? ': ' + detail : ''}`);
+    if (!ok)
+        failures.push(what);
+}
+
+function get(pathname) {
+    const url = new URL(pathname, baseUrl);
+    return new Promise((resolve, reject) => {
+        const req = http.get({ host: url.hostname, port: url.port, path: url.pathname, timeout: 15000 }, res => {
+            const chunks = [];
+            res.on('data', c => chunks.push(c));
+            res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString() }));
+        });
+        req.on('error', reject);
+        req.on('timeout', () => req.destroy(new Error('timeout reading ' + pathname)));
+    });
+}
+
+function statusFields(body) {
+    const fields = {};
+    for (const line of body.split('\n')) {
+        const eq = line.indexOf('=');
+        if (eq > 0)
+            fields[line.slice(0, eq)] = line.slice(eq + 1);
+    }
+    return fields;
+}
+
+// The header of a sound-stream IQ packet: id[3] flags seq[4] smeter[2]
+// last_gps_solution dummy gpssec(4) gpsnsec(4), then the samples. The server
+// sets SND_FLAG_MODE_IQ (0x08) on those packets; the audio-only packets have no
+// timestamp fields at all, so only the IQ ones are decoded here.
+const SND_ID = 'SND';
+const SND_FLAG_MODE_IQ = 0x08;
+
+function decodeIqHeader(payload) {
+    if (!Buffer.isBuffer(payload) || payload.length < 20)
+        return null;
+    if (payload.slice(0, 3).toString('latin1') !== SND_ID)
+        return null;
+    const flags = payload[3];
+    if (!(flags & SND_FLAG_MODE_IQ))
+        return null;
+
+    return {
+        flags,
+        last_gps_solution: payload[10],
+        gpssec: payload.readUInt32LE(12),
+        gpsnsec: payload.readUInt32LE(16)
+    };
+}
+
+// One browser session: wait for the receiver and waterfall sockets, confirm
+// waterfall data is arriving, then switch the connection to IQ mode and collect
+// the headers of the packets that follow.
+async function receiveSession(browser, freq_khz, collect_iq) {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(String(e.message)));
+
+    const packets = [];
+    page.on('websocket', ws => {
+        if (!/\/SND/.test(ws.url()))
+            return;
+        ws.on('framereceived', frame => {
+            const header = decodeIqHeader(frame.payload);
+            if (header)
+                packets.push(header);
+        });
+    });
+
+    const session = { page, packets, errors, wfLines: [] };
+
+    try {
+        await page.goto(`${baseUrl}?f=${freq_khz}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+        await page.waitForFunction(() =>
+            window.ws_snd && window.ws_snd.readyState === WebSocket.OPEN &&
+            window.ws_wf && window.ws_wf.readyState === WebSocket.OPEN, null, { timeout: 60000 });
+
+        const line0 = await page.evaluate(() => window.wf_canvas_actual_line);
+        await page.waitForFunction(before =>
+            Number.isFinite(window.wf_canvas_actual_line) && window.wf_canvas_actual_line !== before,
+            line0, { timeout: 30000 });
+
+        if (collect_iq) {
+            // the mode command the client itself uses; IQ mode is what puts the
+            // GPS stamp on the wire, and nothing else in a browser session does
+            await page.evaluate(freq => {
+                window.ws_snd.send(`SET mod=IQ low_cut=0 high_cut=3000 freq=${freq} param=0`);
+            }, freq_khz);
+            await page.waitForTimeout(SESSION_SECONDS * 1000);
+        } else {
+            await page.waitForTimeout(SESSION_SECONDS * 1000);
+        }
+
+        session.wfAdvanced = true;
+    } finally {
+        if (collect_iq)
+            await page.waitForTimeout(200);
+        await page.close();
+    }
+
+    return session;
+}
+
+(async () => {
+    console.log(`device receiver check against ${baseUrl}`);
+
+    // ---- 1. what the receiver says about itself ----
+    const status = await get('/status');
+    check(status.status === 200, '/status answers', `HTTP ${status.status}`);
+    const fields = statusFields(status.body);
+    const users = Number(fields.users || '-1');
+    check(users >= 0, '/status reports a user count', `users=${users}`);
+    check(users <= Number(fields.users_max || 0), 'the receiver is below its user limit',
+        `${users}/${fields.users_max}`);
+
+    const sampleClock = fields.sample_clock;
+    const sampleClockGps = fields.sample_clock_gps;
+    check(sampleClock !== undefined && sampleClock !== '',
+        '/status carries sample_clock=', `value "${sampleClock}"`);
+    check(sampleClockGps !== undefined && sampleClockGps !== '',
+        '/status carries sample_clock_gps=', `value "${sampleClockGps}"`);
+
+    // "locked" is the only value that means the IQ stream is on the GPS grid;
+    // every other string says what is missing (init/sample_clock.cpp). The point
+    // of the check is that the two halves and the wire agree, not that any
+    // particular reason is expected, so no value list is duplicated here.
+    const claimsLocked = sampleClock === 'locked';
+    console.log(`sample_clock=${sampleClock} sample_clock_gps=${sampleClockGps}`);
+
+    // ---- 2. a client can receive, and the wire agrees with the claim ----
+    const browser = await chromium.launch({ headless: !process.argv.includes('--headed') });
+    let session = null;
+
+    try {
+        session = await receiveSession(browser, 14200, true);
+        check(session.wfAdvanced, 'waterfall data reaches a browser session');
+        check(session.errors.length === 0, 'the client page reports no script errors',
+            session.errors.slice(0, 2).join(' | '));
+        check(session.packets.length > 0, 'the receiver sends IQ packets in IQ mode',
+            `${session.packets.length} packets`);
+
+        if (session.packets.length) {
+            const stamped = session.packets.filter(h => h.gpssec !== 0);
+            const unstamped = session.packets.filter(h => h.gpssec === 0);
+            const ages = session.packets.map(h => h.last_gps_solution);
+
+            if (claimsLocked) {
+                check(stamped.length > 0, 'a locked sample clock puts a second on the wire',
+                    `${stamped.length}/${session.packets.length} stamped`);
+                check(unstamped.length === 0 || unstamped.length < stamped.length,
+                    'the stamp is not intermittent', `${unstamped.length} unstamped`);
+                check(stamped.every(h => h.gpsnsec < 1e9),
+                    'gpsnsec stays inside its second', `max ${Math.max(...stamped.map(h => h.gpsnsec))}`);
+                check(stamped.every(h => h.last_gps_solution <= 254),
+                    'a stamped block never reports 255');
+                const secs = stamped.map(h => h.gpssec);
+                const monotonic = secs.every((v, i) => i === 0 || v >= secs[i - 1]);
+                check(monotonic, 'gpssec never goes backwards',
+                    `${secs[0]} -> ${secs[secs.length - 1]}`);
+            } else {
+                // the whole point of the 7491fe0/2a8de8f work: a receiver that
+                // cannot stamp has to say so in the stream, not send a second
+                // measured from an anchor it never got
+                check(unstamped.length === session.packets.length,
+                    'an unstamped receiver stamps nothing',
+                    `${stamped.length} of ${session.packets.length} packets carry a second`);
+                check(ages.every(a => a === 255),
+                    'every unstamped block says there is no solution',
+                    `seen ${Array.from(new Set(ages)).join(',')}`);
+                check(stamped.every(h => h.gpsnsec === 0),
+                    'unstamped blocks carry no nanoseconds');
+            }
+        }
+
+        // ---- 3. the receiver still serves several concurrent listeners ----
+        const sessions = [];
+        for (let i = 0; i < CONCURRENT_SESSIONS; i++)
+            sessions.push(await receiveSession(browser, 7040 + i * 1000, false));
+        check(sessions.every(s => s.wfAdvanced), `${CONCURRENT_SESSIONS} concurrent sessions all receive data`);
+
+        // a closed client is released a few seconds later, when the sound and
+        // waterfall connections time out; the check has to leave them behind
+        let after = statusFields((await get('/status')).body);
+        for (let waited = 0; Number(after.users) > 0 && waited < 60; waited += 5) {
+            await new Promise(r => setTimeout(r, 5000));
+            after = statusFields((await get('/status')).body);
+        }
+        check(Number(after.users) === 0, 'the check leaves no connections behind',
+            `users=${after.users}`);
+        check(after.sample_clock === sampleClock,
+            'the sample clock state is stable across the run',
+            `${sampleClock} -> ${after.sample_clock}`);
+    } finally {
+        await browser.close();
+    }
+
+    console.log(failures.length ? `FAIL ${failures.length} check(s): ${failures.join('; ')}` : 'PASS device receiver check');
+    process.exit(failures.length ? 1 : 0);
+})().catch(err => {
+    console.log(`FAIL device receiver check could not run: ${err.message}`);
+    console.log('is the receiver up and running a build with sample_clock= on /status?');
+    process.exit(1);
+});

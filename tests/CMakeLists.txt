@@ -263,6 +263,22 @@ if(NODE_COMMAND)
     endforeach()
 endif()
 
+# The device check drives a physical receiver, so it is not part of the default
+# suite: CI has nothing on the other end of the URL. Configure with
+# -DKIWI_DEVICE_TESTS=ON and it joins the run, reachable as `ctest -L device`.
+option(KIWI_DEVICE_TESTS "register the checks that need a real receiver" OFF)
+if(KIWI_DEVICE_TESTS AND NODE_COMMAND)
+    add_test(
+        NAME device_receiver
+        COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/receiver_device_check.js
+    )
+    set_tests_properties(device_receiver PROPERTIES
+        WORKING_DIRECTORY "${UPSTREAM_DIR}"
+        LABELS "device"
+        TIMEOUT 600
+        RUN_SERIAL TRUE)
+endif()
+
 if(NATIVE_HARNESS AND NODE_COMMAND)
     add_test(
         NAME native_mqtt

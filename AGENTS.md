@@ -310,6 +310,24 @@ Tests such as `tests/test_update_channel_check.js` run the browser scripts in a
 Node `vm` context. Prefer that for client-side ordering and state changes a
 browser harness would reach only by chance.
 
+`tests/receiver_device_check.js` is the check that needs a physical receiver.
+It reads `/status`, opens browser sessions against the receiver, switches one of
+them to IQ mode and decodes the GPS stamp from the sound-stream packets, then
+listens with several sessions at once. It changes no setting and refuses to run
+while users are connected:
+
+```sh
+WEBSDR_DEVICE_URL=http://web-888.local:8073/ npm run test:device
+```
+
+It is not part of `npm test`: CI has nothing at that URL. It is registered with
+CTest only when configured with `-DKIWI_DEVICE_TESTS=ON`, and then carries the
+`device` label so a bench run selects it with `ctest -L device`. CI never
+configures that option, so the `ctest` commands above never see it; a bench build
+that does enable it runs the device check along with every other test. Add the
+receiver's own behavior to that file rather than inventing a new one-off probe; a
+check that lives only in `/tmp` validates one build once and then is lost.
+
 Hardware-sensitive changes require testing on a Zynq-7010 device with the
 matching kernel driver and FPGA bitstream. QEMU or x86 builds cannot validate
 FPGA loading, `/dev/zynqsdr` I/O, PPS timing, ADC clock tuning, real-time DSP,

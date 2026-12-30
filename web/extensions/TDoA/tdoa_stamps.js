@@ -84,7 +84,11 @@ var tdoa_stamps = {
 
 // blocks: [{ re, im, last, gpssec, gpsnsec }] in the order received, each of
 // tdoa_stamps.block_samples complex samples (the first is usually partial and is
-// dropped, as the reference does).
+// dropped, as the reference does). A block the collector marks `discont` is one
+// where the demodulator changed underneath the samples -- the receiver retuned, or
+// its composer restarted -- so the stamps still name the right second but the
+// phase of the signal does not continue across it. Those become gaps like any
+// other unusable block.
 //
 // Returns { re, im, t, fs, rate_intervals, solution_age, gaps, dropped }:
 // re/im/t are one entry per sample, t is NaN where a block was dropped, fs is the
@@ -101,7 +105,7 @@ function tdoa_stamp_axis(blocks, opts)
 	var out = { re: new Float64Array(0), im: new Float64Array(0), t: new Float64Array(0),
 	            fs: NaN, rate: o.rate, rate_intervals: 0, solution_age: 0, gaps: 0, segments: 0,
 	            peak: 0, anchors: 0, anchors_dropped: 0, anchor_blocks: [], rates: [],
-	            dropped: { partial: 0, stale: 0, unstamped: 0 } };
+	            dropped: { partial: 0, stale: 0, unstamped: 0, discont: 0 } };
 
 	// the first block is partial: a session starts mid-block, and its samples are
 	// not on the grid the rest of it is
@@ -112,6 +116,7 @@ function tdoa_stamp_axis(blocks, opts)
 	var oldest = 0, usable = [];
 	for (var i = 0; i < x.length; i++) {
 		if (x[i].last > oldest) oldest = x[i].last;
+		if (x[i].discont) { out.dropped.discont++; usable.push(false); continue; }
 		if (x[i].last >= o.max_solution_age) { out.dropped.stale++; usable.push(false); continue; }
 		// the server's "no stamp" marker: gpssec 0 with gpsnsec 0 is not a second,
 		// it is the absence of one (iq_stamp_header() in rx/iq_stamp.h)

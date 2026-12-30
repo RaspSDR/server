@@ -429,4 +429,45 @@ function steps(t) {
         assert.ok(Math.abs(l - want) < 1e-6, `and still measured the same delay: ${l} vs ${want}`);
 }
 
+// A receiver that retunes mid-session, or whose composer restarts, moves the phase
+// of what is being correlated while leaving the stamps correct. The collector marks
+// such a block `discont` (web/extensions/TDoA/tdoa_collect.js sets it from
+// SND_FLAG_NEW_FREQ / SND_FLAG_RESTART), and the axis has to make it a gap: the
+// samples are still there, but a correlation window straddling the change averages
+// two different signals and still reports a single delay.
+{
+    let seed = 0xb00b;
+    const noise = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 4294967296 - 0.5);
+
+    function blocks(hole_at) {
+        const out = [];
+        for (let b = 0; b < 12; b++) {
+            const re = new Float64Array(NBS), im = new Float64Array(NBS);
+            for (let i = 0; i < NBS; i++) { re[i] = noise(); im[i] = noise(); }
+            const sec = 500000 + b * NBS / 12000;
+            const blk2 = { re, im, last: b % 4, gpssec: Math.floor(sec), gpsnsec: Math.round((sec % 1) * 1e9) };
+            if (b === hole_at) blk2.discont = true;
+            out.push(blk2);
+        }
+        return out;
+    }
+
+    const st = ctx.tdoa_stamp_axis(blocks(6), { rate: 12000 });
+    assert.strictEqual(st.dropped.discont, 1, JSON.stringify(st.dropped));
+    assert.strictEqual(st.dropped.stale, 0, JSON.stringify(st.dropped));
+    let nan = 0;
+    for (let i = 0; i < st.t.length; i++) if (st.t[i] !== st.t[i]) nan++;
+    assert.strictEqual(nan, NBS, `${nan} samples without a time, expected one block`);
+    // the rest of the session is still one session at the right rate
+    assert.ok(isFinite(st.fs) && Math.abs(st.fs - 12000) < 1, `fs ${st.fs}`);
+    assert.ok(st.peak > 0, 'and it is not silent');
+
+    // an unmarked session of the same shape has no gap at all, so the gap above is
+    // the mark doing its job rather than the stamps
+    const plain = ctx.tdoa_stamp_axis(blocks(-1), { rate: 12000 });
+    assert.strictEqual(plain.dropped.discont, 0, JSON.stringify(plain.dropped));
+    for (let i = 0; i < plain.t.length; i++)
+        assert.ok(plain.t[i] === plain.t[i], `sample ${i} unexpectedly without a time`);
+}
+
 console.log('iq block stamps -> sample axis tests passed');

@@ -77,10 +77,30 @@ function decodeIqHeader(payload) {
 
     return {
         flags,
+        seq: payload.readUInt32LE(4),
         last_gps_solution: payload[10],
         gpssec: payload.readUInt32LE(12),
         gpsnsec: payload.readUInt32LE(16)
     };
+}
+
+// The GPS second as the receiver should be able to place it: seconds from
+// 1980-01-06, folded by the week length, with the leap second offset gpsd is
+// applying. The stamp on the wire is a second within the GPS week, so this is
+// the only way to tell a correct one from one measured from the wrong day or the
+// wrong epoch -- both fold into a plausible 0..604799 range, and the receiver's
+// own clock cannot tell them apart either. 18 is the offset in force since
+// 2017-01-01; a future leap second makes this fail with a delta of one second,
+// which is the signal to update the constant rather than to widen the tolerance.
+const GPS_UNIX_EPOCH = 315964800;
+const GPS_WEEK_SEC = 604800;
+const LEAP_SECONDS = 18;
+
+// Not floored to a second: the stamp carries gpsnsec, so comparing a
+// sub-second stamp against a whole-second expectation is itself a one second
+// sawtooth, and would look exactly like the receiver slipping a PPS edge.
+function expected_week_second(host_ms) {
+    return ((host_ms / 1000 + LEAP_SECONDS - GPS_UNIX_EPOCH) % GPS_WEEK_SEC + GPS_WEEK_SEC) % GPS_WEEK_SEC;
 }
 
 // One browser session: wait for the receiver and waterfall sockets, confirm
@@ -97,8 +117,12 @@ async function receiveSession(browser, freq_khz, collect_iq) {
             return;
         ws.on('framereceived', frame => {
             const header = decodeIqHeader(frame.payload);
-            if (header)
+            if (header) {
+                // when the host saw it, which is what the stamp is compared
+                // against; the samples themselves left the antenna earlier
+                header.t_host = Date.now();
                 packets.push(header);
+            }
         });
     });
 
@@ -117,11 +141,16 @@ async function receiveSession(browser, freq_khz, collect_iq) {
 
         if (collect_iq) {
             // the mode command the client itself uses; IQ mode is what puts the
-            // GPS stamp on the wire, and nothing else in a browser session does
-            await page.evaluate(freq => {
-                window.ws_snd.send(`SET mod=IQ low_cut=0 high_cut=3000 freq=${freq} param=0`);
-            }, freq_khz);
-            await page.waitForTimeout(SESSION_SECONDS * 1000);
+            // GPS stamp on the wire, and nothing else in a browser session does.
+            // The UI drops back to its own mode a few seconds after the change,
+            // which stops the stamped packets after a handful, so the command is
+            // repeated for the length of the collection to keep them coming
+            for (let sent = 0; sent < SESSION_SECONDS; sent += 2) {
+                await page.evaluate(freq => {
+                    window.ws_snd.send(`SET mod=IQ low_cut=0 high_cut=3000 freq=${freq} param=0`);
+                }, freq_khz);
+                await page.waitForTimeout(2000);
+            }
         } else {
             await page.waitForTimeout(SESSION_SECONDS * 1000);
         }
@@ -188,10 +217,64 @@ async function receiveSession(browser, freq_khz, collect_iq) {
                     'gpsnsec stays inside its second', `max ${Math.max(...stamped.map(h => h.gpsnsec))}`);
                 check(stamped.every(h => h.last_gps_solution <= 254),
                     'a stamped block never reports 255');
+
+                // how far the stamp is from the solution that produced it. The
+                // PPS edge and the fix arrive together, so a locked receiver is
+                // within a couple of seconds of one; 254 was what a folded
+                // second divided by the wrong base reported, however fresh the
+                // solution was
+                const ageMax = Math.max(...stamped.map(h => h.last_gps_solution));
+                check(ageMax <= 10, 'the stamp is close to a current solution',
+                    `oldest last_gps_solution=${ageMax}s`);
+
                 const secs = stamped.map(h => h.gpssec);
                 const monotonic = secs.every((v, i) => i === 0 || v >= secs[i - 1]);
                 check(monotonic, 'gpssec never goes backwards',
                     `${secs[0]} -> ${secs[secs.length - 1]}`);
+
+                // Two separate things have to hold, and on the bench only one
+                // did. Each packet is compared with the host clock at the moment
+                // it arrived, so a stamp that is right for one packet is not
+                // scored against a clock reading taken during another.
+                //
+                // The spread of that comparison over a run says whether the
+                // sample-clock grid keeps step with real time. The centre of it
+                // says whether the grid is attached to the right second at all:
+                // a reference second taken from a source that is stale, or
+                // missing the leap offset, moves every packet the same way and
+                // cannot be seen in the spread.
+                const drift = stamped.map(h => {
+                    let d = (h.gpssec + h.gpsnsec / 1e9) - expected_week_second(h.t_host);
+                    if (d > GPS_WEEK_SEC / 2) d -= GPS_WEEK_SEC;
+                    if (d < -GPS_WEEK_SEC / 2) d += GPS_WEEK_SEC;
+                    return d;
+                });
+                const sorted = drift.slice().sort((a, b) => a - b);
+                const median = sorted[Math.floor(sorted.length / 2)];
+                const spread = sorted[sorted.length - 1] - sorted[0];
+
+                // samples, network and the sound path put a fraction of a second
+                // between the packet and the host, so the centre is expected to
+                // sit slightly early rather than exactly on 0
+                check(Math.abs(median) <= 2.0, 'the stamped second is the second the samples were taken',
+                    `median ${median.toFixed(3)}s off, ${stamped.length} packets`);
+                check(spread <= 0.25, 'the stamp grid keeps step with the host clock',
+                    `${spread.toFixed(3)}s spread over ${(stamped[stamped.length - 1].t_host - stamped[0].t_host) / 1000}s`);
+
+                // blocks that are next to each other in the stream have to be
+                // next to each other in time as well
+                const deltas = [];
+                for (let i = 1; i < stamped.length; i++) {
+                    if (stamped[i].seq !== stamped[i - 1].seq + 1)
+                        continue;
+                    deltas.push((stamped[i].gpssec - stamped[i - 1].gpssec) +
+                        (stamped[i].gpsnsec - stamped[i - 1].gpsnsec) / 1e9);
+                }
+                if (deltas.length) {
+                    const bad = deltas.filter(d => d < 0 || d > 1.0);
+                    check(bad.length === 0, 'adjacent blocks are adjacent in time',
+                        `${deltas.length} consecutive pairs, ${Math.min(...deltas).toFixed(3)}..${Math.max(...deltas).toFixed(3)}s apart`);
+                }
             } else {
                 // the whole point of the 7491fe0/2a8de8f work: a receiver that
                 // cannot stamp has to say so in the stream, not send a second

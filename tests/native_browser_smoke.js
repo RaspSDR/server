@@ -1299,7 +1299,7 @@ function fetchJson(url) {
         // its own reason, without a socket being opened on it.
         const tdoaPanelSources = [];
         for (const file of ['extensions/TDoA/tdoa_dsp.js', 'extensions/TDoA/tdoa_stamps.js',
-                            'extensions/TDoA/tdoa_collect.js']) {
+                            'extensions/TDoA/tdoa_collect.js', 'extensions/TDoA/tdoa_panel.js']) {
             const response = await fetchAsset(`/${file}`);
             tdoaPanelSources.push({ file, statusCode: response.statusCode, body: response.body.toString('utf8') });
         }
@@ -1321,6 +1321,33 @@ function fetchJson(url) {
                     open_ws: () => { out.sockets++; throw new Error('a socket must not be opened'); }
                 }, {});
                 const station = group.add('http://remote.example:8073', { freq_khz: 7750 });
+
+                // and the panel half of it: what the operator types, and the answer
+                // it is allowed to give from that. Nothing may be connected here, so
+                // the checks that matter are the ones that refuse before that
+                const panel = tdoa_panel_new({
+                    page_scheme: window.location.protocol,
+                    now: () => Date.now(),
+                    fetch: () => Promise.resolve({ status: 200, body: '' }),
+                    open_ws: () => { out.sockets++; throw new Error('a socket must not be opened'); }
+                }, {});
+                out.panel_runs = (typeof tdoa_fix == 'function' && typeof panel.start == 'function');
+                out.panel_reasons = [
+                    tdoa_row_check({ origin: 'http://remote.example:8073/admin', freq_khz: 7750, lat: 47, lon: 8 }),
+                    tdoa_row_check({ origin: 'http://remote.example:8073', freq_khz: 14200, lat: null, lon: null }),
+                    tdoa_row_check({ origin: 'http://remote.example:8073', freq_khz: 14200, lat: 47, lon: 8 })
+                ];
+                panel.add({ origin: 'http://remote.example:8073/admin', freq_khz: 7750, lat: 47, lon: 8 });
+                panel.add({ origin: 'http://remote.example:8073', freq_khz: 14200, lat: 47, lon: 8 });
+                // one unusable row is enough to stop the collection: nothing is
+                // connected while the list still contains something that cannot be
+                // sampled
+                out.panel_start_refuse = panel.can_start();
+                panel.remove(panel.rows[0].id);
+                // and a usable list that is too short says why, before spending a
+                // channel on each of three strangers' receivers
+                out.panel_start_short = panel.can_start();
+
                 return station.read_status().then(() => {
                     out.state = station.state;
                     out.reason = station.reason;
@@ -2744,8 +2771,15 @@ function fetchJson(url) {
         if (!drmThemeAssets.lightCloseIcon || !drmThemeAssets.themedScheduleMarker)
             throw new Error(`invalid DRM theme assets: ${JSON.stringify(drmThemeAssets)}`);
         if (tdoaPanelAssets.served.some(([file, status]) => status !== 200) ||
-            !tdoaPanelAssets.browser_runs || tdoaPanelAssets.sockets !== 0 ||
-            tdoaPanelAssets.state !== 'refused' || !/no anchor/.test(tdoaPanelAssets.reason || ''))
+            tdoaPanelAssets.served.length !== 4 ||
+            !tdoaPanelAssets.browser_runs || !tdoaPanelAssets.panel_runs ||
+            tdoaPanelAssets.sockets !== 0 ||
+            tdoaPanelAssets.state !== 'refused' || !/no anchor/.test(tdoaPanelAssets.reason || '') ||
+            !/path/.test(tdoaPanelAssets.panel_reasons[0] || '') ||
+            !/position/.test(tdoaPanelAssets.panel_reasons[1] || '') ||
+            tdoaPanelAssets.panel_reasons[2] !== null ||
+            !/fix the rows first/.test(tdoaPanelAssets.panel_start_refuse || '') ||
+            !/at least 3 receivers/.test(tdoaPanelAssets.panel_start_short || ''))
             throw new Error(`invalid TDoA panel assets: ${JSON.stringify(tdoaPanelAssets)}`);
         if (extensionFocus.closeSemantics.tagName !== 'BUTTON' ||
             extensionFocus.closeSemantics.tabIndex !== 0 ||

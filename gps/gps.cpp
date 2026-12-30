@@ -27,20 +27,40 @@ static struct gps_data_t gps_handle;
 static void gps_task(void* param);
 static void pps_task(void* param);
 
-static void gps_connect() {
-    blocking_system("/etc/init.d/gpsd restart");
+// Whether the handle below is usable. Only an open handle may be closed, and
+// only a closed one may be opened again; the retry loop does both.
+static bool gps_connected = false;
 
-    if (0 != gps_open("localhost", "2947", &gps_handle)) {
-        printf("open gpsd failed\n");
+// Reconnect to the daemon -- do not restart it. gpsd is a supervised service,
+// not something this process owns, and restarting it in order to get a reading
+// throws away the fix the receiver already has. That was the retry path here, and
+// when the reading kept failing it became the fault: measured on the bench, it
+// ran "/etc/init.d/gpsd restart" once every five seconds for a quarter of an
+// hour, handing the serial port from one instance to the next, while the PPS edge
+// kept arriving on schedule and no solution ever came.
+static void gps_connect() {
+    if (gps_connected) {
+        gps_close(&gps_handle);
+        gps_connected = false;
+    }
+
+    if (0 != gps_open("localhost", "2947", &gps_handle))
+        return;
+
+    if (0 != gps_stream(&gps_handle, WATCH_ENABLE, NULL)) {
+        gps_close(&gps_handle);
         return;
     }
 
-    int flags = WATCH_ENABLE;
-    (void)gps_stream(&gps_handle, flags, NULL);
+    gps_connected = true;
 }
 
 void gps_main(int argc, char* argv[]) {
     gps.start = timer_ms();
+
+    // no solution reported yet -- 0.0 would be a valid one, at the start of the
+    // GPS week
+    gps.StatWeekSec = -1.0;
     gps.last_samp_hour = -1;
     gps.last_samp = -1;
 
@@ -169,11 +189,45 @@ static void gps_callback(struct gps_data_t* gpsdata);
 
 static void gps_task(void* param) {
     const int GPS_TIMEOUT = 5000000; /* microseconds */
-    gps_connect();
-    while (gps_mainloop(&gps_handle, GPS_TIMEOUT, gps_callback) < 0) {
-        /* avoid busy-calling gps_mainloop() */
-        TaskSleepSec(GPS_TIMEOUT / 1000000);
+    const int GPS_POLL_SECS = GPS_TIMEOUT / 1000000;
+    const int GPS_RETRY_MAX_SECS = 30;
+
+    int retry_secs = GPS_POLL_SECS;
+    bool reported = false;
+
+    for (;;) {
         gps_connect();
+
+        if (!gps_connected) {
+            if (!reported) {
+                lprintf("GPS: no gpsd on localhost:2947; retrying every %d s\n", retry_secs);
+                reported = true;
+            }
+            TaskSleepSec(retry_secs);
+            if (retry_secs < GPS_RETRY_MAX_SECS) retry_secs *= 2;
+            continue;
+        }
+
+        if (gps_mainloop(&gps_handle, GPS_TIMEOUT, gps_callback) < 0) {
+            // No report within the timeout is the ordinary state of a receiver
+            // that is acquiring, or of a serial link too slow for what its GNSS
+            // chip emits. It is not an error to be fixed by restarting anything:
+            // say so once, back off until there is something to read, and
+            // re-subscribe in case the daemon itself went away meanwhile.
+            if (!reported) {
+                lprintf("GPS: no report from gpsd; retrying every %d s\n", retry_secs);
+                reported = true;
+            }
+            TaskSleepSec(retry_secs);
+            if (retry_secs < GPS_RETRY_MAX_SECS) retry_secs *= 2;
+            continue;
+        }
+
+        if (reported) {
+            lprintf("GPS: reports resumed\n");
+            reported = false;
+        }
+        retry_secs = GPS_POLL_SECS;
     }
 }
 

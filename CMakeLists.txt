@@ -245,17 +245,16 @@ SET(EXTENSIONS
     s4285
     space_weather
     SSTV
-    # TDoA is deliberately not listed here. web/extensions/TDoA is the upstream
-    # client, whose server side sends the position string that client's enc()
-    # decodes; this tree's gps_t has no encoded position to hand it (the
-    # extensions/TDoA/tdoa.cpp in the tree does not compile against it), and the
-    # tdoa.server setting names a service that does not resolve. Sampling also
-    # needs the RX sample clock anchor, which only the HF bitstream has room
-    # for. What that service consumes -- GPS-locked sample-clock ticks on the IQ
-    # stream, and an honest "unstamped" when there are none -- is in place, and so
-    # is the browser half that computes the answer from several receivers' IQ
-    # (web/extensions/TDoA/tdoa_*.js, no server side needed); the panel to drive it
-    # and the upstream service are not.
+    # TDoA is the browser panel: it opens one sound stream per station and
+    # cross-correlates the GPS stamps this server puts in the IQ packets, so the
+    # only thing the server side does is name this receiver's own position
+    # (extensions/TDoA/tdoa.cpp) instead of making the operator type it. The
+    # upstream server-side/remote-service half is gone: there is no tdoa.server to
+    # ask, and this tree never had an encoded position for the old client to decode.
+    # What a station can be sampled at all is decided by the sample clock, which
+    # only the HF bitstream carries an anchor for: a receiver that is not stamping
+    # publishes tdoa_ch=-1 and the panel refuses it in the receiver's own words.
+    TDoA
     timecode
     waterfall
     wspr

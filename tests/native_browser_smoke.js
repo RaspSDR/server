@@ -1370,6 +1370,7 @@ function fetchJson(url) {
                 return out;
             }
         }, tdoaPanelSources);
+
         const extensionFocus = await page.evaluate(() => {
             const close = document.getElementById('id-ext-controls-close');
             close?.focus();
@@ -1399,6 +1400,56 @@ function fetchJson(url) {
             document.getElementById('id-test-focus-return')?.remove();
             return state;
         }));
+
+        // And the panel has to be reachable from the page, not just fetchable. It runs
+        // here, after the focus-return sequence, because that sequence needs the
+        // space_weather panel left open with its own focus return; opening TDoA earlier
+        // would have made that check report the panel it was given.
+        // TDoA in the EXTENSIONS list is what makes ext.js load TDoA.js at all, and
+        // the server side is what tells the panel where this receiver is, so opening
+        // it here is the only check that the registration, the embedded assets and
+        // the description protocol line up together. The harness has no GPS, so what
+        // the server reports is no position at all -- and what the operator has to
+        // see is that refusal, not a station planted at (0, 0).
+        // Look the panel up with w3_el(), not getElementById(): the w3 helpers put an
+        // "id-<path>" name in the element's CLASS (w3_add_id/w3int_w3_el in
+        // web/kiwi/w3_util.js), so a hand-written getElementById('id-tdoa-...') finds
+        // nothing on a panel that is drawn correctly. It did exactly that here and
+        // reported the TDoA controls as missing.
+        await page.evaluate(() => extint_open('TDoA'));
+        let tdoaPanelPage;
+        try {
+            await page.waitForFunction(() => extint.current_ext_name === 'TDoA' &&
+                !!w3_el('id-tdoa-controls'), null, { timeout: 15000 });
+            tdoaPanelPage = await page.evaluate(() => ({
+                registered: extint_names.includes('TDoA'),
+                controls: !!w3_el('id-tdoa-controls'),
+                rows: w3_el('id-tdoa-rows-body').textContent.trim(),
+                cost: w3_el('id-tdoa-cost').textContent.trim(),
+                local_gps: w3_el('id-tdoa-local-gps').textContent.trim(),
+                data_body: !!w3_el('id-tdoa-data-body'),
+                note: tdoa.note,
+                local: { lat: tdoa.local.lat, lon: tdoa.local.lon, gps: tdoa.local.gps },
+                origin: tdoa.panel && tdoa.panel.rows.length ? tdoa.panel.rows[0].origin : null,
+                row_error: tdoa.panel && tdoa.panel.rows.length ? tdoa.panel.rows[0].error : null,
+                usable: tdoa.panel ? tdoa.panel.valid().length : null,
+                start_refuse: tdoa.panel ? tdoa.panel.can_start() : null,
+                streams_open: tdoa.panel && tdoa.panel.group ? tdoa.panel.group.stations.filter(
+                    st => st.ws && st.ws.readyState === 1).length : 0
+            }));
+        } catch (error) {
+            const state = await page.evaluate(() => ({
+                currentExtension: extint.current_ext_name,
+                registered: extint_names.includes('TDoA'),
+                extensionSocketState: extint.ws ? extint.ws.readyState : null,
+                controls: !!w3_el('id-tdoa-controls'),
+                dataBody: w3_el('id-tdoa-data-body') ?
+                    w3_el('id-tdoa-data-body').textContent : null
+            }), null);
+            throw new Error(`the TDoA panel did not open: ${JSON.stringify(state)}\n` + error.message);
+        }
+        await page.locator('#id-ext-controls-close').click();
+        await page.waitForTimeout(100);
 
         await page.evaluate(() => w3_click_nav('optbar-rf', 'optbar'));
 
@@ -2593,7 +2644,32 @@ function fetchJson(url) {
                 sections: Array.from(page.querySelectorAll('.ui-admin-section > header h3'),
                     heading => heading.textContent),
                 navigation: !!page.querySelector('.id-extensions-nav'),
-                configuration: !!page.querySelector('.id-extensions-config')
+                configuration: !!page.querySelector('.id-extensions-config'),
+
+                // An entry in the EXTENSIONS list makes admin.html load the
+                // extension's .js and ask it for <name>_config_html()
+                // (extint_list_js/extint_load_extension_configs in extensions/ext.cpp).
+                // w3_call() ignores a missing function, so an extension without one
+                // simply has no section: no "User enabled?" switch and no setting the
+                // server reads. TDoA is the case -- its panel spends a sound channel on
+                // this receiver for every station in someone else's measurement, so the
+                // owner has to be able to see and cap that.
+                tdoaConfig: (() => {
+                    const nav = document.getElementById('id-nav-TDoA');
+                    const box = page.querySelector('.id-TDoA-container');
+                    const sel = box ? box.querySelector('.id-tdoa_nchans') : null;
+                    return {
+                        nav: !!nav && nav.textContent.includes('TDoA'),
+                        rxChans: rx_chans,
+                        section: !!box,
+                        enable: !!box && !!box.querySelector('.id-tdoa\\.enable'),
+                        cap: sel? sel.value : null,
+                        options: sel? Array.from(sel.options).map(o => o.value) : [],
+                        namesSamplers: !!box && /TDoA-panel/.test(box.textContent) &&
+                            /TDoA_service/.test(box.textContent),
+                        offersServiceURL: !!box && /tdoa\\.server|TDoA server/i.test(box.textContent)
+                    };
+                })()
             };
         });
         await clickAdminNav('id-nav-security');
@@ -2799,6 +2875,17 @@ function fetchJson(url) {
             !/fix the rows first/.test(tdoaPanelAssets.panel_start_refuse || '') ||
             !/at least 3 receivers/.test(tdoaPanelAssets.panel_start_short || ''))
             throw new Error(`invalid TDoA panel assets: ${JSON.stringify(tdoaPanelAssets)}`);
+        if (!tdoaPanelPage.registered || !tdoaPanelPage.controls || !tdoaPanelPage.data_body ||
+            !/^http:\/\/127\.0\.0\.1:\d+$/.test(tdoaPanelPage.origin || '') ||
+            !/position/.test(tdoaPanelPage.row_error || '') ||
+            !/position/.test(tdoaPanelPage.rows) ||
+            !/has not resolved a position/.test(tdoaPanelPage.local_gps) ||
+            !/at least three receivers/.test(tdoaPanelPage.cost) ||
+            tdoaPanelPage.local.lat !== null || tdoaPanelPage.local.lon !== null ||
+            tdoaPanelPage.usable !== 0 ||
+            !/fix the rows first|at least 3 receivers/.test(tdoaPanelPage.start_refuse || '') ||
+            tdoaPanelPage.streams_open !== 0)
+            throw new Error(`invalid TDoA panel page: ${JSON.stringify(tdoaPanelPage)}`);
         if (extensionFocus.closeSemantics.tagName !== 'BUTTON' ||
             extensionFocus.closeSemantics.tabIndex !== 0 ||
             !extensionFocus.closeSemantics.focused ||
@@ -3343,7 +3430,14 @@ function fetchJson(url) {
         if (adminExtensions.heading !== 'Extensions' ||
             adminExtensions.sections.join(',') !== 'Extension configuration' ||
             !adminExtensions.navigation ||
-            !adminExtensions.configuration)
+            !adminExtensions.configuration ||
+            !adminExtensions.tdoaConfig.nav || !adminExtensions.tdoaConfig.section ||
+            !adminExtensions.tdoaConfig.enable || !adminExtensions.tdoaConfig.namesSamplers ||
+            adminExtensions.tdoaConfig.offersServiceURL ||
+            adminExtensions.tdoaConfig.options[0] !== '0' ||
+            adminExtensions.tdoaConfig.options.length !==
+                adminExtensions.tdoaConfig.rxChans + 1 ||
+            !/^[0-9]+$/.test(String(adminExtensions.tdoaConfig.cap)))
             throw new Error(
                 `invalid modern admin Extensions page: ${JSON.stringify(adminExtensions)}`);
         if (adminSecurity.heading !== 'Security' ||
@@ -3421,7 +3515,7 @@ function fetchJson(url) {
             throw new Error(errors.join('\n'));
 
         console.log(JSON.stringify({
-            ...state, extensionPanelAudit, uiFoundation, extensionThemes, drmThemeAssets, tdoaPanelAssets,
+            ...state, extensionPanelAudit, uiFoundation, extensionThemes, drmThemeAssets, tdoaPanelAssets, tdoaPanelPage,
             extensionFocus,
             cloudControlContrast,
             receiverResponsive, faxMobile, faxCollapse, extensionLayouts, drmPanelControls,

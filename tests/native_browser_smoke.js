@@ -70,6 +70,31 @@ function fetchRawResponse(headers, path) {
     });
 }
 
+// A static asset fetched for inspection, with the socket closed afterwards: the
+// harness server polls a bounded number of connections, and idle keep-alive sockets
+// held by the test are indistinguishable to the page from a server that has started
+// resetting them.
+function fetchAsset(path) {
+    const url = new URL(baseUrl);
+    return new Promise((resolve, reject) => {
+        const request = http.get({
+            host: url.hostname,
+            port: url.port || 80,
+            path,
+            headers: { 'Accept-Encoding': 'identity', 'Connection': 'close' },
+            agent: false
+        }, response => {
+            const chunks = [];
+            response.on('data', chunk => chunks.push(chunk));
+            response.on('end', () => {
+                request.destroy();
+                resolve({ statusCode: response.statusCode, body: Buffer.concat(chunks) });
+            });
+        });
+        request.on('error', reject);
+    });
+}
+
 function fetchJson(url) {
     return new Promise((resolve, reject) => {
         http.get(url, response => {
@@ -1264,6 +1289,48 @@ function fetchJson(url) {
                     stylesheet.includes('opacity: 0.55')
             };
         });
+        // The TDoA panel computes its answer in the browser from other receivers'
+        // streams, so its modules have to be served by this server and have to run in
+        // a page rather than only under Node. The sources are fetched here, not from
+        // the page: a page fetch at this point in the run reuses a keep-alive
+        // connection the server may already have closed, and the reset Chrome reports
+        // would be indistinguishable from a real asset failure. The interesting half
+        // is the refusal -- a receiver that is not stamping has to be turned away with
+        // its own reason, without a socket being opened on it.
+        const tdoaPanelSources = [];
+        for (const file of ['extensions/TDoA/tdoa_dsp.js', 'extensions/TDoA/tdoa_stamps.js',
+                            'extensions/TDoA/tdoa_collect.js']) {
+            const response = await fetchAsset(`/${file}`);
+            tdoaPanelSources.push({ file, statusCode: response.statusCode, body: response.body.toString('utf8') });
+        }
+        const tdoaPanelAssets = await page.evaluate((sources) => {
+            const out = { served: sources.map(s => [s.file, s.statusCode]), browser_runs: false,
+                          state: null, reason: null, sockets: 0 };
+            try {
+                // indirect eval puts the var declarations where the page can see them,
+                // which is how the extension would load them
+                (0, eval)(sources.map(s => s.body).join('\n'));
+                out.browser_runs = (typeof tdoa_group == 'function' && typeof tdoa_collect_run == 'function');
+                const group = tdoa_group({
+                    page_scheme: window.location.protocol,
+                    now: () => Date.now(),
+                    fetch: () => Promise.resolve({
+                        status: 200,
+                        body: 'sw_version=test\ntdoa_ch=-1\nsample_clock=locked\nsample_clock_gps=no anchor\n'
+                    }),
+                    open_ws: () => { out.sockets++; throw new Error('a socket must not be opened'); }
+                }, {});
+                const station = group.add('http://remote.example:8073', { freq_khz: 7750 });
+                return station.read_status().then(() => {
+                    out.state = station.state;
+                    out.reason = station.reason;
+                    return out;
+                });
+            } catch (ex) {
+                out.reason = 'exception: ' + ex;
+                return out;
+            }
+        }, tdoaPanelSources);
         const extensionFocus = await page.evaluate(() => {
             const close = document.getElementById('id-ext-controls-close');
             close?.focus();
@@ -2676,6 +2743,10 @@ function fetchJson(url) {
             throw new Error(`invalid modern UI foundation: ${JSON.stringify(uiFoundation)}`);
         if (!drmThemeAssets.lightCloseIcon || !drmThemeAssets.themedScheduleMarker)
             throw new Error(`invalid DRM theme assets: ${JSON.stringify(drmThemeAssets)}`);
+        if (tdoaPanelAssets.served.some(([file, status]) => status !== 200) ||
+            !tdoaPanelAssets.browser_runs || tdoaPanelAssets.sockets !== 0 ||
+            tdoaPanelAssets.state !== 'refused' || !/no anchor/.test(tdoaPanelAssets.reason || ''))
+            throw new Error(`invalid TDoA panel assets: ${JSON.stringify(tdoaPanelAssets)}`);
         if (extensionFocus.closeSemantics.tagName !== 'BUTTON' ||
             extensionFocus.closeSemantics.tabIndex !== 0 ||
             !extensionFocus.closeSemantics.focused ||
@@ -3298,7 +3369,7 @@ function fetchJson(url) {
             throw new Error(errors.join('\n'));
 
         console.log(JSON.stringify({
-            ...state, extensionPanelAudit, uiFoundation, extensionThemes, drmThemeAssets,
+            ...state, extensionPanelAudit, uiFoundation, extensionThemes, drmThemeAssets, tdoaPanelAssets,
             extensionFocus,
             cloudControlContrast,
             receiverResponsive, faxMobile, faxCollapse, extensionLayouts, drmPanelControls,

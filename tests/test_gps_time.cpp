@@ -155,6 +155,150 @@ int main() {
     // so the range alone is not enough to tell them apart -- only the day is
     REQUIRE(gps_day_in_week(FIX_UNIX, FIX_LEAP) == 3);
 
+    // ---- the second the kernel timestamped a PPS edge at ----
+    //
+    // Measured on the bench: /sys/class/pps/pps0/assert holds
+    // "1798624828.999998020#298", i.e. the edge lands 2 us before the second
+    // boundary the disciplined clock counts, and the count moves by one per edge.
+    pps_edge_t edge;
+
+    REQUIRE(pps_edge_parse("1798624828.999998020#298\n", &edge));
+    REQUIRE(edge.sec == 1798624828LL);
+    REQUIRE(edge.nsec == 999998020L);
+    REQUIRE(edge.seq == 298);
+    REQUIRE(edge.valid);
+
+    // the same line without the trailing newline
+    REQUIRE(pps_edge_parse("1798624828.999998020#298", &edge));
+
+    // what a caller can actually name from it: the nearest second, which is the
+    // one the edge is at, and the residual
+    s64_t utc_sec;
+    double residual;
+    REQUIRE(pps_edge_second(&edge, &utc_sec, &residual));
+    REQUIRE(utc_sec == 1798624829LL);
+    REQUIRE(fabs(residual + 0.000001980) < 1e-12);
+
+    // an edge a hair the other side of the boundary names that other second
+    REQUIRE(pps_edge_parse("1798624829.000002400#298\n", &edge));
+    REQUIRE(pps_edge_second(&edge, &utc_sec, &residual));
+    REQUIRE(utc_sec == 1798624829LL);
+    REQUIRE(fabs(residual - 0.000002400) < 1e-12);
+
+    // ---- the attribute has to be the whole attribute ----
+    // A short read of a sysfs file is not a truncated timestamp to be
+    // interpreted; it is a read to throw away.
+    REQUIRE(!pps_edge_parse(NULL, &edge));
+    REQUIRE(!pps_edge_parse("", &edge));
+    REQUIRE(!pps_edge_parse("garbage\n", &edge));
+    edge.valid = false;
+    REQUIRE(!pps_edge_parse("1798624828#298\n", &edge));         // no fraction
+    REQUIRE(!pps_edge_parse("1798624828.#298\n", &edge));        // empty fraction
+    REQUIRE(!pps_edge_parse("1798624828.999998020\n", &edge));   // no sequence number
+    REQUIRE(!pps_edge_parse("1798624828.999998020#\n", &edge));  // empty sequence number
+    REQUIRE(!pps_edge_parse("1798624828.9999980201234#298\n", &edge));  // fraction runs past 9 digits
+    REQUIRE(!pps_edge_parse("1798624828.999998020#298 trailing\n", &edge));
+    REQUIRE(!pps_edge_parse("1798624828.999998020#298#9\n", &edge));
+    REQUIRE(!pps_edge_parse("-1798624828.5#298\n", &edge));      // not a Unix time
+    edge.valid = false;
+    REQUIRE(!pps_edge_parse("0.000000000#0\n", &edge));          // no edge has been seen
+
+    // the seconds do not fit a 32-bit signed counter
+    REQUIRE(pps_edge_parse("9999999999.000000001#7\n", &edge));
+    REQUIRE(edge.sec == 9999999999LL);
+
+    // ---- a timestamp that is not near a second boundary names no second ----
+    // Only a clock held to the PPS puts an edge at a boundary. 50 ms away is a
+    // clock nobody is disciplining, and guessing which second the edge was in
+    // from that is worse than refusing.
+    REQUIRE(pps_edge_parse("1798624828.050000000#298\n", &edge));
+    REQUIRE(pps_edge_second(&edge, &utc_sec, &residual));
+    REQUIRE(utc_sec == 1798624828LL);
+
+    REQUIRE(pps_edge_parse("1798624828.200000000#298\n", &edge));
+    REQUIRE(!pps_edge_second(&edge, &utc_sec, &residual));
+    REQUIRE(pps_edge_parse("1798624828.900000000#298\n", &edge));
+    REQUIRE(!pps_edge_second(&edge, &utc_sec, &residual));
+
+    // an edge record that did not parse, or that the kernel has not filled in
+    // yet, cannot name a second either
+    edge.valid = false;
+    REQUIRE(!pps_edge_second(&edge, &utc_sec, &residual));
+    REQUIRE(pps_edge_parse("1798624828.000000001#0\n", &edge));
+    REQUIRE(!pps_edge_second(&edge, &utc_sec, &residual));
+    REQUIRE(!pps_edge_second(NULL, &utc_sec, &residual));
+    REQUIRE(pps_edge_parse("1798624828.000000001#1\n", &edge));
+    REQUIRE(!pps_edge_second(&edge, NULL, &residual));
+
+    // ---- consecutive edges ----
+    // The count and the second have to move together: a count that skips is an
+    // edge the PPS subsystem missed, and a second that jumps further is the
+    // system clock being stepped. Both mean the running second is not the one the
+    // stamps were being measured from.
+    REQUIRE(pps_edge_advance(298, 1000.0, 299, 1001.0));
+    REQUIRE(!pps_edge_advance(298, 1000.0, 300, 1001.0));   // edge lost
+    REQUIRE(!pps_edge_advance(298, 1000.0, 299, 1002.0));   // clock stepped
+    REQUIRE(!pps_edge_advance(298, 1000.0, 299, 1000.0));   // the same edge read twice
+    REQUIRE(!pps_edge_advance(298, 1000.0, 298, 1001.0));   // no edge between the reads
+    REQUIRE(!pps_edge_advance(298, 1000.0, 299, -1.0));     // a second that does not exist
+    // and the count wraps without a false gap
+    REQUIRE(pps_edge_advance(0xffffffffU, 1000.0, 0, 1001.0));
+
+    // across the week boundary the seconds still read as consecutive
+    REQUIRE(pps_edge_advance(298, GPS_WEEK_SEC - 1.0, 299, 0.0));
+
+    // ---- the witness: solution second vs. edge second ----
+    // Measured on the bench: with the port running at 91-100% of its capacity the
+    // solution time reached gpsd 5.2-6.4 s after the instant it described, while
+    // the PPS timestamps of the same instants stayed microseconds off the
+    // boundary. Stamping with the first puts samples seconds away from when they
+    // were sampled; the difference below is what /status publishes.
+    double edge_sec = gps_sec_in_week((double)1798624829LL, FIX_LEAP);
+    double stale_sec = gps_sec_in_week((double)1798624829LL - 5.4, FIX_LEAP);
+    double diff;
+    REQUIRE(gps_sec_week_diff(stale_sec, edge_sec, &diff));
+    REQUIRE(fabs(diff + 5.4) < 1e-6);
+    REQUIRE(gps_sec_week_diff(edge_sec, stale_sec, &diff));
+    REQUIRE(fabs(diff - 5.4) < 1e-6);
+
+    // across the week boundary the same pair still reads as a small distance
+    double a = 1.0, b = GPS_WEEK_SEC - 1.0;
+    REQUIRE(gps_sec_week_diff(a, b, &diff));
+    REQUIRE(fabs(diff - 2.0) < 1e-9);
+    REQUIRE(gps_sec_week_diff(b, a, &diff));
+    REQUIRE(fabs(diff + 2.0) < 1e-9);
+
+    // a second that does not exist cannot be compared
+    REQUIRE(!gps_sec_week_diff(-1.0, a, &diff));
+    REQUIRE(!gps_sec_week_diff(a, -1.0, &diff));
+    REQUIRE(!gps_sec_week_diff(a, b, NULL));
+
+    // ---- and the leap offset used is the one for the edge's own second ----
+    // 2017-01-01 00:00:00 UTC is where the current offset starts, and 19:59:59
+    // of the day before is where the previous one still applies. An edge named at
+    // the boundary has to get the new one, whatever second a solution reported.
+    REQUIRE(gps_leap_sec(1483228800.0) == 18);
+    REQUIRE(gps_leap_sec(1483228800.0 - 1.0) == 17);
+
+    // 2017-01-01 is the current offset's first instant, and one UTC second before
+    // it is named with the previous one. Two clock seconds advancing normally
+    // therefore move the GPS second by two: the inserted second is invisible in
+    // UTC, and this is the one place where the two grids are expected to differ.
+    double before = gps_sec_in_week(1483228799.0, gps_leap_sec(1483228799.0));
+    double after = gps_sec_in_week(1483228800.0, gps_leap_sec(1483228800.0));
+    REQUIRE(gps_sec_week_diff(after, before, &diff));
+    REQUIRE(diff == 2.0);
+
+    // A clock that holds to the PPS repeats the UTC second across the insertion
+    // and the offset advances, so the GPS seconds the edges name stay one per
+    // edge -- the grid stays in step with the ticks, and the advance check has to
+    // agree. A clock that steps over the insertion is the one that breaks step.
+    double repeated = gps_sec_in_week(1483228799.0, gps_leap_sec(1483228800.0));
+    REQUIRE(gps_sec_week_diff(repeated, before, &diff));
+    REQUIRE(diff == 1.0);
+    REQUIRE(pps_edge_advance(298, before, 299, repeated));
+    REQUIRE(!pps_edge_advance(298, before, 299, after));
+
     printf("PASS gps_time\n");
     return 0;
 }

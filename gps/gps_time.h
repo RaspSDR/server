@@ -1,6 +1,9 @@
 #pragma once
 
+#include "types.h"
+
 #include <math.h>
+#include <stdio.h>
 
 // What "the second this sample belongs to" means on the receiver.
 //
@@ -140,3 +143,135 @@ static inline double gps_sec_in_day(double unix_sec, int leap_sec) {
 
     return s - 86400.0 * floor(s / 86400.0);
 }
+
+// ---- the 1PPS edge as the kernel timestamped it ----
+//
+// The receiver's own 1PPS goes to the PPS subsystem, which stamps every edge
+// with the system clock and counts them. /sys/class/pps/pps0/assert holds the
+// last one as "<secs>.<nsecs>#<sequence>", and it is the same value chrony reads
+// from /dev/pps0 to hold that clock to the edge. So the pair says, to the extent
+// the clock is held at all, which UTC second an edge is at -- without waiting for
+// a serial report to arrive.
+//
+// That matters because the other second available here is the one in a gpsd
+// solution, which is only as current as the serial link that carried it. On a
+// receiver whose receiver emits more sentences than the port can carry, the
+// solution time lags by seconds (measured on the bench at 9600 baud: 5.2-6.4 s
+// behind a PPS-disciplined clock, while the PPS timestamps themselves stayed
+// within 3 us of the second boundary). Samples stamped with the serial second
+// are then seconds away from the instants they were taken at, which no amount of
+// careful tick arithmetic fixes. Stamp with the edge the kernel named, and keep
+// the solution's second as the witness that the named second is the right one.
+typedef struct {
+    s64_t sec;        // assert timestamp, whole seconds
+    long nsec;        // and its nanosecond part
+    u4_t seq;         // one per edge, 0 until the first has been seen
+    bool valid;       // the text parsed and the fields are in range
+} pps_edge_t;
+
+// Parse what the kernel printed. Strictly: the format above, nothing missing and
+// nothing left over, because a partially read sysfs attribute is a read that has
+// to be thrown away rather than believed.
+static inline bool pps_edge_parse(const char* line, pps_edge_t* edge) {
+    if (line == NULL || edge == NULL)
+        return false;
+
+    // fgets() leaves the newline in, and the parse below refuses trailing text
+    char buf[64];
+    size_t i = 0;
+    while (line[i] != 0 && line[i] != '\n' && line[i] != '\r') {
+        if (i == sizeof(buf) - 1)
+            return false;       // longer than the kernel's own line
+        buf[i] = line[i];
+        i++;
+    }
+    buf[i] = 0;
+
+    long long sec;
+    unsigned long nsec, seq;
+    char extra;
+
+    // "%u.%09lu#%u": the fraction is required and is at most nine digits, so a
+    // line that runs past them is not this attribute
+    if (sscanf(buf, "%lld.%9lu#%lu%c", &sec, &nsec, &seq, &extra) != 3)
+        return false;
+
+    if (nsec >= 1000000000UL || sec <= 0)
+        return false;
+
+    edge->sec = (s64_t)sec;
+    edge->nsec = (long)nsec;
+    edge->seq = (u4_t)seq;
+    edge->valid = true;
+    return true;
+}
+
+// How far from a second boundary the assert timestamp of a held clock sits, in
+// nanoseconds. A receiver locked to its own PPS is microseconds away; a clock
+// nobody is holding is not naming a second at all, whatever its fraction says.
+#define PPS_EDGE_MAX_RESIDUAL_NS 100000000L
+
+// The whole UTC second an edge marks, and how far the timestamp was from it.
+// FALSE when the edge cannot name one: nothing seen yet, or a timestamp too far
+// from a second boundary for the nearest one to be that of the edge.
+//
+// Deliberately integer: the timestamp arrives as seconds and nanoseconds, so the
+// nearest second and the distance to it are exact, while a double at 1.8e9
+// seconds resolves to only ~0.24 us and would blur the microseconds a locked
+// receiver actually has.
+static inline bool pps_edge_second(const pps_edge_t* edge, s64_t* utc_sec, double* residual_sec) {
+    if (edge == NULL || !edge->valid || edge->seq == 0 || utc_sec == NULL || residual_sec == NULL)
+        return false;
+
+    s64_t nearest = edge->sec;
+    long residual_ns = edge->nsec;
+
+    if (residual_ns > 500000000L) {
+        nearest++;
+        residual_ns -= 1000000000L;
+    }
+
+    // exclusive: exactly the limit is already too far to be a held clock
+    if (residual_ns >= PPS_EDGE_MAX_RESIDUAL_NS || residual_ns <= -PPS_EDGE_MAX_RESIDUAL_NS)
+        return false;
+
+    *utc_sec = nearest;
+    *residual_sec = (double)residual_ns / 1e9;
+    return true;
+}
+
+// The signed distance between two seconds named within the same GPS week,
+// folded into half a week so a pair that straddles the rollover reads as the
+// small distance it is. FALSE when either is not a second at all.
+static inline bool gps_sec_week_diff(double a, double b, double* diff) {
+    if (!(a >= 0.0 && b >= 0.0) || diff == NULL)
+        return false;
+
+    double d = a - b;
+
+    while (d > GPS_WEEK_SEC / 2) d -= GPS_WEEK_SEC;
+    while (d < -GPS_WEEK_SEC / 2) d += GPS_WEEK_SEC;
+
+    *diff = d;
+    return true;
+}
+
+// Whether two reads of the same PPS device name consecutive edges: the count and
+// the second the caller stamps with both have to move by exactly one. A count
+// that skips is an edge the kernel did not see, and a second that moves by
+// anything else is the system clock being stepped; either way the second the
+// stamps were built from is no longer the one the caller has been tracking.
+//
+// The seconds compared are the ones the stamps are named in (within the GPS
+// week), not the system clock's own. That is what makes an inserted leap second
+// pass: the clock repeats a UTC second while the leap offset advances, so the
+// GPS second still moves by one and the grid stays in step with the ticks.
+// Comparing the UTC seconds instead would report the leap as a clock step.
+static inline bool pps_edge_advance(u4_t prev_seq, double prev_sec, u4_t seq, double sec) {
+    if ((u4_t)(seq - prev_seq) != 1)
+        return false;
+
+    double diff;
+    return gps_sec_week_diff(sec, prev_sec, &diff) && diff == 1.0;
+}
+

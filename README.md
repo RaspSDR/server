@@ -58,10 +58,13 @@ The host (x86) build uses clang by default as well, so both build paths run the
 same compiler. Pass `CC=...`, `-DCMAKE_C_COMPILER=...`, or a
 `-DCMAKE_TOOLCHAIN_FILE=` to choose differently.
 
-`-fsingle-precision-constant` and `-mvectorize-with-neon-quad` are GCC options
-with no clang equivalent, so they are applied only to a GCC build. Record which
-compiler produced a `websdr.bin` before deploying it or comparing receiver
-behaviour.
+`-mvectorize-with-neon-quad` is a GCC option with no clang equivalent, so it is
+applied only to a GCC build. `-fsingle-precision-constant` is deliberately not
+used: it gives every unsuffixed decimal literal the type `float`, so a constant
+needing more than 24 bits of mantissa is wrong before the code using it runs, and
+clang ignores the option anyway. Write `1.5f` where single precision is wanted.
+Record which compiler produced a `websdr.bin` before deploying it or comparing
+receiver behaviour.
 
 4. Unit tests for ARM
 

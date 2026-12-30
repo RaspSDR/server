@@ -40,13 +40,21 @@ endif(NOT CMAKE_BUILD_TYPE)
 # set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
 set(CMAKE_CXX_STANDARD 11)
 
-# -fsingle-precision-constant and -mvectorize-with-neon-quad are GCC options with
-# no clang equivalent, so they only apply to the GCC builds that produce the
-# release binary. See tools/cmake/arm-musl-toolchain.cmake.
+# -mvectorize-with-neon-quad is a GCC option with no clang equivalent, so it only
+# applies to a GCC build. See tools/cmake/arm-musl-toolchain.cmake.
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
-    set(KIWI_SINGLE_PRECISION -fsingle-precision-constant)
     set(KIWI_NEON_QUAD -mvectorize-with-neon-quad)
 endif()
+
+# -fsingle-precision-constant is deliberately not used. It changes the type of
+# every unsuffixed decimal literal to float, so a constant that needs more than
+# 24 bits of mantissa is already wrong when the code using it runs: a Unix-second
+# literal moves by tens of seconds, the speed of light in gps/gps_.h comes out
+# 32 m/s low, and 2147483647.0 becomes 2147483648.0. clang ignores the option, so
+# the ARM binary this repository ships never had it; keeping it on for GCC only
+# made the native build, and every test CI runs there, exercise floating-point
+# rules the deployed receiver does not use. Where single precision is wanted, say
+# so on the literal (1.5f) or in the declaration.
 
 # Warning policy: -Wall for the whole tree, -Werror for the code we own.
 # Vendored sources are downgraded to warnings again (KIWI_VENDORED_SRCS below,
@@ -75,7 +83,7 @@ endif()
 # which is why the .c files are clean in both builds.
 set(KIWI_CXX_WARNING_FLAGS "-Wsign-compare")
 
-set(CMAKE_CXX_FLAGS "${KIWI_WARNING_FLAGS} ${KIWI_CXX_WARNING_FLAGS} ${KIWI_SINGLE_PRECISION} -ffast-math -pthread")
+set(CMAKE_CXX_FLAGS "${KIWI_WARNING_FLAGS} ${KIWI_CXX_WARNING_FLAGS} -ffast-math -pthread")
 # The project assert()/assert_*/D_PRF/D_STMT macros (support/kiwi_assert.h) and
 # the code guarded by DEBUG only exist when DEBUG is defined. A Debug build is
 # therefore the checked build: it is what the native harness and its unit tests
@@ -84,7 +92,7 @@ set(CMAKE_CXX_FLAGS "${KIWI_WARNING_FLAGS} ${KIWI_CXX_WARNING_FLAGS} ${KIWI_SING
 set(CMAKE_CXX_FLAGS_DEBUG "-DDEBUG -g -O0")
 set(CMAKE_CXX_FLAGS_RELEASE "-g -O3")
 
-set(CMAKE_C_FLAGS "${KIWI_WARNING_FLAGS} ${KIWI_SINGLE_PRECISION} -ffast-math")
+set(CMAKE_C_FLAGS "${KIWI_WARNING_FLAGS} -ffast-math")
 set(CMAKE_C_FLAGS_DEBUG "-DDEBUG -g -O0")
 set(CMAKE_C_FLAGS_RELEASE "-g -O3")
 

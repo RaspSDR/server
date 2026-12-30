@@ -29,7 +29,7 @@
 static inline double gps_sec_since_epoch(double unix_sec, int leap_sec) {
     double s = unix_sec - GPS_UNIX_EPOCH + (double)leap_sec;
 
-    // every comparison fails for a NaN, so it is refused here too
+    // a time before the epoch, or a zeroed fix, cannot be placed in a GPS week
     if (!(s >= 0.0))
         return -1.0;
 

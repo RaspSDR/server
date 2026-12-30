@@ -20,9 +20,9 @@
 # qemu-arm-static and a registered binfmt for ARM; otherwise run them on the
 # receiver.
 #
-# -fsingle-precision-constant and -mvectorize-with-neon-quad are GCC options with
-# no clang equivalent, so they are applied only when the compiler is GNU. Record
-# which compiler produced a binary before deploying it. See AGENTS.md.
+# -mvectorize-with-neon-quad is a GCC option with no clang equivalent, so it is
+# applied only when the compiler is GNU. Record which compiler produced a binary
+# before deploying it. See AGENTS.md.
 #
 
 set(CMAKE_SYSTEM_NAME Linux)

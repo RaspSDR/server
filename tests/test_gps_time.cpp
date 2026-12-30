@@ -22,6 +22,16 @@
 #define FIX_UNIX 1798593890.0
 #define FIX_LEAP 18
 
+// A Unix second needs 31 bits, and float values around 1.8e9 are 128 seconds
+// apart, so an unsuffixed decimal literal of this size stops being the instant it
+// names before the code under test ever sees it. That is what
+// -fsingle-precision-constant does to every such literal; this tree no longer
+// builds with it. The assert is here so that if the option comes back the build
+// fails with this message instead of sending the failures below to the arithmetic
+// they were about.
+static_assert(sizeof(FIX_UNIX) == sizeof(double),
+    "a Unix second is 31 bits and does not fit a float");
+
 int main() {
     printf("gps_time: naming a second on the GPS week\n");
 
@@ -76,11 +86,11 @@ int main() {
     // and the invalid answer stays invalid when a leap offset is added to it
     REQUIRE(gps_day_in_week(0.0, FIX_LEAP) == -1);
 
-    // a NaN is refused rather than wrapped into a plausible second
-    double nan = sqrt(-1.0);
-    REQUIRE(gps_sec_in_week(nan, FIX_LEAP) < 0.0);
-    REQUIRE(gps_day_in_week(nan, FIX_LEAP) == -1);
-    REQUIRE(gps_sec_in_day(nan, FIX_LEAP) < 0.0);
+    // Nothing is asserted about a NaN. The range test does refuse one in plain
+    // C, but the tree builds with -ffast-math, which lets the compiler assume
+    // there are none anywhere, so the behaviour is not something this build can
+    // describe. What a caller can produce by mistake is out of range, and that is
+    // what is pinned.
 
     // ---- the seconds have to be usable as the stamp base ----
     // a second in the week is what rx/iq_stamp.h accepts; the naive fold is too,

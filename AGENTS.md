@@ -14,9 +14,15 @@ Treat ARM/Alpine behavior as authoritative.
 - Build the ARM target on the host with clang through
   `tools/cmake/arm-musl-toolchain.cmake`, using an Alpine ARMv7 musl root as the
   sysroot. No target program runs during a build, so no qemu is involved.
-- `-fsingle-precision-constant` and `-mvectorize-with-neon-quad` are GCC-only and
-  are applied only when the compiler is GNU. State which compiler produced a
-  `websdr.bin` before deploying it or comparing behaviour.
+- `-mvectorize-with-neon-quad` is GCC-only and is applied only when the compiler
+  is GNU. State which compiler produced a `websdr.bin` before deploying it or
+  comparing behaviour.
+- Do not add `-fsingle-precision-constant`. It changes every unsuffixed decimal
+  literal to `float`, so a constant that needs more than 24 bits of mantissa is
+  wrong before the code using it runs, and clang ignores the option, so the ARM
+  binary that ships never had it: enabling it for GCC only makes the native tests
+  check floating-point rules the receiver does not use. Write `1.5f` where single
+  precision is wanted.
 - The post-build `objcopy` and `strip` processing needs GNU binutils for the
   target, from `binutils-arm-linux-gnueabihf` on the host. The copies inside the
   Alpine root are ARM programs, which would put qemu back into the build.
@@ -185,9 +191,10 @@ Important build behavior:
   `TODO-warnings.md`; remove the entry when its item is fixed rather than
   adding new ones. That list is currently empty.
   `-Wsign-compare` is requested explicitly for C++ because `-Wall` enables that
-  group in GCC but not in clang. Compiler defaults differ in other groups too, so
-  neither the native GCC build nor the ARM clang build is sufficient on its own;
-  CI runs both.
+  group in GCC but not in clang. Compiler defaults differ in other groups too, and
+  both CI jobs configure clang, so a diagnostic that only GCC emits is not caught
+  in CI: build with GCC (what an on-target build uses) before changing code that
+  depends on it.
 - `-DCMAKE_BUILD_TYPE=Debug` defines `DEBUG`, which is what compiles in the
   project `assert()`/`assert_*`/`D_PRF`/`D_STMT` macros from
   `support/kiwi_assert.h`. `Release`, the deployed configuration, has no

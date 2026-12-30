@@ -50,6 +50,16 @@ typedef enum {
     // The loaded bitstream has no anchor to read: it is in the HF build only, so
     // a VHF receiver never stamps. An older kernel driver says the same thing.
     SAMPLE_CLOCK_NO_SUPPORT,
+    // The edge is paired with a tick but cannot be named: the kernel has not
+    // timestamped one, its timestamp sits too far off a second boundary for the
+    // nearest one to be that edge's, or consecutive edges do not advance the
+    // second by one (an edge the PPS subsystem lost, or a stepped clock). A tick
+    // grid that is not attached to a second is not a timestamp grid.
+    SAMPLE_CLOCK_NO_PPS_TIME,
+    SAMPLE_CLOCK_CLOCK_STEP,
+    // The second is known but the GPS week it belongs to cannot be named, which
+    // means the clock is not reading a date the leap-second table covers.
+    SAMPLE_CLOCK_TIME_RANGE,
 } sample_clock_reason_t;
 
 typedef struct {
@@ -151,3 +161,10 @@ bool sample_clock_pps_read(u64_t* interval, u64_t* edge_tick);
 // The reason of the current state, and of the last PPS pairing attempt.
 sample_clock_reason_t sample_clock_state();
 sample_clock_reason_t sample_clock_pps_state();
+
+// Fold the outcome of naming the second of the last PPS edge into the reported
+// pairing state. An edge whose tick paired but whose second could not be named
+// is no more usable than one that did not pair, so anything other than
+// SAMPLE_CLOCK_OK replaces the reason the pairing itself reported; OK leaves it
+// alone, since the pairing may have failed for its own reason.
+void sample_clock_pps_time(sample_clock_reason_t reason);

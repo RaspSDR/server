@@ -510,6 +510,46 @@ int main() {
     REQUIRE(edge_tick == 0);
     REQUIRE(sample_clock_pps_state() == SAMPLE_CLOCK_NO_ANCHOR);
 
+    // ---- an edge that pairs but cannot be named ----
+    //
+    // The tick pairing comes from the FPGA's own counters; the second the edge
+    // falls on comes from the kernel's timestamp of the same edge. They are
+    // separate facts, and an edge can pair perfectly while its second is
+    // unavailable or inconsistent. Reporting that as "locked" is the claim the
+    // IQ stamps cannot support, so the naming step has to be able to override it.
+    sample_clock_setup(RX_DECIM, WPF, MAX_LAG);
+    stamp_at(&st, 5, SECS(14), 5000);
+    st.read_words = (u64_t)st.lat_frames * WPF;
+    st.lag_words = 0;
+    hw_pps_clocks = ADC_HZ;
+    hw_clear();
+    hw_push(true, &st);
+    REQUIRE(sample_clock_block_tick(NRX_SAMPS) != 0);
+
+    hw_clear();
+    hw_push(true, &st);
+    hw_push(true, &st);
+    REQUIRE(sample_clock_pps_read(&clocks, &edge_tick));
+    REQUIRE(sample_clock_pps_state() == SAMPLE_CLOCK_OK);
+
+    sample_clock_pps_time(SAMPLE_CLOCK_NO_PPS_TIME);
+    REQUIRE(sample_clock_pps_state() == SAMPLE_CLOCK_NO_PPS_TIME);
+
+    // a later "the second is fine" does not erase a state that is standing: only
+    // the next read of the hardware does, so the report cannot be talked back
+    // into being locked by the same pass that failed
+    sample_clock_pps_time(SAMPLE_CLOCK_OK);
+    REQUIRE(sample_clock_pps_state() == SAMPLE_CLOCK_NO_PPS_TIME);
+
+    // and the next edge, named and paired, is what clears it
+    stamp_at(&st, 6, SECS(15), 5000);
+    hw_clear();
+    hw_push(true, &st);
+    hw_push(true, &st);
+    REQUIRE(sample_clock_pps_read(&clocks, &edge_tick));
+    sample_clock_pps_time(SAMPLE_CLOCK_OK);
+    REQUIRE(sample_clock_pps_state() == SAMPLE_CLOCK_OK);
+
     // ---- a bitstream with no anchor at all ----
     //
     // The anchor is in the HF build only: the 13 channel VHF bitstream has no
@@ -549,6 +589,9 @@ int main() {
     REQUIRE(strcmp(sample_clock_reason_name(SAMPLE_CLOCK_NO_SUPPORT),
         "no sample anchor in this bitstream or driver") == 0);
     REQUIRE(strcmp(sample_clock_reason_name(SAMPLE_CLOCK_NO_ANCHOR), "no anchor") == 0);
+    REQUIRE(strcmp(sample_clock_reason_name(SAMPLE_CLOCK_NO_PPS_TIME), "no PPS timestamp") == 0);
+    REQUIRE(strcmp(sample_clock_reason_name(SAMPLE_CLOCK_CLOCK_STEP), "PPS edges and system clock disagree") == 0);
+    REQUIRE(strcmp(sample_clock_reason_name(SAMPLE_CLOCK_TIME_RANGE), "system clock is not a date the leap table covers") == 0);
 
     // back to a bitstream that has it: the same scenario stamps again
     hw_support = true;

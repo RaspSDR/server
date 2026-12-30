@@ -301,6 +301,9 @@ const char* sample_clock_reason_name(sample_clock_reason_t reason) {
         case SAMPLE_CLOCK_RESET:     return "RX chain reset";
         case SAMPLE_CLOCK_PPS_SKIP:  return "PPS edge not paired";
         case SAMPLE_CLOCK_NO_SUPPORT: return "no sample anchor in this bitstream or driver";
+        case SAMPLE_CLOCK_NO_PPS_TIME: return "no PPS timestamp";
+        case SAMPLE_CLOCK_CLOCK_STEP: return "PPS edges and system clock disagree";
+        case SAMPLE_CLOCK_TIME_RANGE: return "system clock is not a date the leap table covers";
     }
     return "unknown";
 }
@@ -320,6 +323,11 @@ void sample_clock_setup(u4_t rx_decim, u4_t words_per_frame, u4_t max_lag_words)
 
 sample_clock_reason_t sample_clock_state() {
     return sc.reason;
+}
+
+void sample_clock_pps_time(sample_clock_reason_t reason) {
+    if (reason != SAMPLE_CLOCK_OK)
+        sc.pps_reason = reason;
 }
 
 sample_clock_reason_t sample_clock_pps_state() {

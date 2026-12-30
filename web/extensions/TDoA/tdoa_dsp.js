@@ -89,6 +89,26 @@ var tdoa_dsp = {
 				// the reference does and what the default has
 				// to stay: see tdoa_pair_lags)
 
+	// The smallest pair spread the position fit takes as an uncertainty.
+	//
+	// The spread tdoa_summarize_lags reports is the scatter of one pair's windows
+	// around their own mean, which is not the error a lag has. Two GPS-locked
+	// receivers watching a steady emission agree to the last bit and report a spread
+	// of zero, while the mean itself sits wherever the correlation peak was fitted:
+	// measured with three receivers on a noise-free synthetic wavefront whose pair
+	// lags are known exactly, seven 2.6 s windows agreed to 5.9e-20 s and their means
+	// were still 4.4 ns off the geometric lag, because the peak of a bandlimited
+	// emission is fitted, not measured. Weighted as 1/spread^2 with no floor such a
+	// pair becomes the whole fit -- that same group came back at a chi2/ndf of 57, a
+	// "wrong lag" flag on a measurement that was good to 1.5 m.
+	//
+	// 100 ns is 30 m of path, about a thousandth of a sample of the 8-12 kHz IQ the
+	// correlation runs on, i.e. what a sub-sample peak fit can be trusted to. Every
+	// lag that is wrong for a reason -- a station off its clock, an aliased peak --
+	// is wrong by microseconds or more, so the floor costs nothing that matters and
+	// keeps 1/spread^2 inside a range the fit can step around.
+	min_spread_s: 1e-7,
+
 	// tdoa_remove_outliers defaults
 	nsigma: 3,
 	max_dist_median_s: 1e-3,
@@ -688,16 +708,48 @@ function tdoa_solve_position(receivers, pairs, opts)
 	if (lat_min < -90) lat_min = -90;
 	if (lat_max > 90) lat_max = 90;
 
-	// 1/spread^2, so a pair whose windows disagree among themselves pulls the
-	// answer less. A pair with no spread given is unweighted rather than dropped:
-	// it is still a measurement, and silently ignoring it would quietly remove
-	// stations from the fix.
-	var w = [];
+	// 1/spread^2, so a pair whose windows disagree among themselves pulls the answer
+	// less. Two things have to be said about that before the weights are usable.
+	//
+	// A pair whose spread was not reported is still a measurement, so it is given the
+	// weight of a typical pair rather than a bare 1: next to a 1/spread^2 of 1e18 a
+	// weight of 1 counts for nothing, and dropping pairs until one is left leaves the
+	// transmitter somewhere on a hyperbola -- which the chi2/ndf of such a fit reports
+	// as perfect.
+	//
+	// And the spread is floored before it is inverted, but the weights are otherwise
+	// left absolute: chi2 is sum(residual/spread)^2 over the pairs, which is only the
+	// number that says "the residuals are as large as the pairs claim" if w really is
+	// 1/spread^2. Rescaling the weights to make the arithmetic kinder rescales chi2
+	// with them -- a triple with one station 12 ms off its clock came back at
+	// chi2/ndf 2.6e-4 instead of 3.6e7, a perfect fit for an impossible set of lags.
+	// What the large spans actually break is the step, and refine() dampens that
+	// instead of hiding it in the weights.
+	var w = [], unknown = [], wsum = 0, wn = 0;
 	for (var p = 0; p < pairs.length; p++) {
 		var sp = pairs[p].spread_s;
-		w.push(sp > 0? 1 / (sp * sp) : 1);
+		// a spread of zero is an observation (the windows agreed), not a missing one,
+		// so it is floored and counted like any other; only a spread that was never
+		// reported is unknown
+		if (!(sp >= 0)) {
+			w.push(0);
+			unknown.push(p);
+			continue;
+		}
+		if (sp < o.min_spread_s) sp = o.min_spread_s;
+		w.push(1 / (sp * sp));
+		wsum += w[p];
+		wn++;
 	}
-
+	if (wn) {
+		var typical = wsum / wn;
+		for (var u = 0; u < unknown.length; u++) w[unknown[u]] = typical;
+	}
+	// with no spread anywhere there is no uncertainty scale to divide by, and
+	// chi2 = sum(residual/spread)^2 is then not a number with a meaning: it is
+	// reported as NaN rather than as whatever the unscaled residuals happen to sum to
+	var scale_known = (wn > 0);
+	if (!scale_known) for (p = 0; p < w.length; p++) w[p] = 1;
 	// weighted residuals in seconds, so the cost is sum(r*r) and chi2 is the same
 	// number divided by ndf
 	function resid_w(lat, lon) {
@@ -722,8 +774,8 @@ function tdoa_solve_position(receivers, pairs, opts)
 	// pad_deg 10 (17 km steps) to 5866 m, from the same pairs. The refinement
 	// converges from wherever the scan starts, so the padding stops mattering.
 	function refine(lat, lon) {
-		var h = 1e-4, c = cost(lat, lon);
-		for (var it = 0; it < 40; it++) {
+		var h = 1e-7, c = cost(lat, lon), mu = 1;
+		for (var it = 0; it < 60; it++) {
 			var r = resid_w(lat, lon);
 			var rp = resid_w(lat + h, lon), rm = resid_w(lat - h, lon);
 			// longitude converges at the same rate in degrees, and the box is never
@@ -735,17 +787,45 @@ function tdoa_solve_position(receivers, pairs, opts)
 				a += j1 * j1; b += j1 * j2; d += j2 * j2;
 				g1 += j1 * r[q]; g2 += j2 * r[q];
 			}
-			var det = a * d - b * b;
-			if (!(Math.abs(det) > 1e-30)) break;		// degenerate geometry, no unique step
-			var step_lat = -(d * g1 - b * g2) / det, step_lon = -(a * g2 - b * g1) / det;
-			if (!isFinite(step_lat) || !isFinite(step_lon)) break;
+			// no curvature at all: nothing anywhere can improve this point
+			if (!(a > 0 || d > 0)) break;
 
-			var improved = false;
-			for (var trial = 1; trial >= 1 / 512; trial /= 2) {
-				var nl = lat + trial * step_lat, no = lon + trial * step_lon;
-				if (nl < -90 || nl > 90) continue;
+			// Levenberg-Marquardt damping rather than a step along the plain
+			// Gauss-Newton direction. The un-damped step is a linear extrapolation of
+			// hyperbolas, so far from the answer it can name a step bigger than the
+			// box the search is inside; and the weights are 1/spread^2, which spans
+			// many orders of magnitude across a group, so the curvature -- and with it
+			// the step -- is enormously stiffer in one direction than the other. Both
+			// make the bare step useless rather than merely imprecise: measured with
+			// three receivers on a synthetic wavefront, one pair floored to 1e-18 of
+			// weight next to another at 1e6, no fraction of it down to 1/512 lowered
+			// the cost, the refinement quit where the scan had left it and the
+			// transmitter came back 280 km away.
+			//
+			// Adding mu to the diagonal interpolates between the Gauss-Newton step
+			// (mu small, fast near the answer) and a short gradient step (mu large,
+			// always downhill), and mu is scaled by the curvature so it means the same
+			// thing for any group of stations or any set of weights. It goes down when
+			// a step is accepted and up when one is refused, so a step is refused at
+			// most a bounded number of times before the next is tiny enough to work.
+			var improved = false, curv = (a + d) / 2;
+			for (var try_mu = mu; try_mu < 1e14; try_mu *= 10) {
+				var damp = try_mu * curv;
+				var la = a + damp, ld = d + damp, ldet = la * ld - b * b;
+				if (!(Math.abs(ldet) > 1e-30)) break;
+				var step_lat = -(ld * g1 - b * g2) / ldet, step_lon = -(la * g2 - b * g1) / ldet;
+				if (!isFinite(step_lat) || !isFinite(step_lon)) break;
+
+				var nl = lat + step_lat, no = lon + step_lon;
+				if (nl < -90 || nl > 90) { mu = try_mu; continue; }
 				var nc = cost(nl, no);
-				if (nc < c) { lat = nl; lon = no; c = nc; improved = true; break; }
+				if (!isFinite(nc)) { mu = try_mu; continue; }
+				if (nc < c) {
+					lat = nl; lon = no; c = nc; improved = true;
+					mu = try_mu / 3;
+					break;
+				}
+				mu = try_mu;
 			}
 			if (!improved) break;
 			if (Math.abs(step_lat) < 1e-12 && Math.abs(step_lon) < 1e-12) break;
@@ -818,7 +898,7 @@ function tdoa_solve_position(receivers, pairs, opts)
 	var resid = [], chi2 = 0, used = 0;
 	for (p = 0; p < pairs.length; p++) {
 		resid.push((taus[p] - pairs[p].tau_s) * 1e9);
-		if (w[p]) { chi2 += resid[p] * resid[p] * w[p] * 1e-18; used++; }
+		if (w[p]) { chi2 += scale_known? resid[p] * resid[p] * w[p] * 1e-18 : 0; used++; }
 	}
 
 	// chi2 per degree of freedom, and the degrees of freedom are the pairs minus
@@ -839,8 +919,8 @@ function tdoa_solve_position(receivers, pairs, opts)
 	}
 
 	return { lat: best.lat, lon: tdoa_norm_lon(best.lon), cost: best.cost,
-	         residual_ns: resid, chi2: chi2, used: used, ndf: ndf, stations: n_stations,
-	         chi2_ndf: ndf? chi2 / ndf : NaN,
+	         residual_ns: resid, chi2: scale_known ? chi2 : NaN, used: used, ndf: ndf, stations: n_stations,
+	         chi2_ndf: (scale_known && ndf)? chi2 / ndf : NaN,
 	         // no redundancy: three receivers is the fewest that can be located, and
 	         // saying so is better than leaving the caller to notice a perfect fit
 	         degenerate: used <= 2,

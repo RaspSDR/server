@@ -565,6 +565,55 @@ for (const delay of [0.37, 5, -2.5, 40]) {
     assert.strictEqual(dsp.tdoa_summarize_lags([ 1e-5, 5e-3, -5e-3, 9e-3 ]).count, 0);
 }
 
+// ---- the weights: a spread of no-confidence is not a certainty ----
+{
+    // Three stations, the exact lags for a known transmitter, and one pair whose
+    // windows agree to the last bit. That pair's 1/spread^2 weight used to swamp the
+    // other two and the position came back hundreds of kilometres away.
+    const R = [ { lat: 47.0, lon: 8.0 }, { lat: 48.5, lon: 2.5 }, { lat: 51.5, lon: 5.0 } ];
+    const TX = { lat: 49.0, lon: 4.0 };
+    const idx = [ { i: 0, j: 1 }, { i: 0, j: 2 }, { i: 1, j: 2 } ];
+    const taus = dsp.tdoa_expected_taus(R, idx, TX.lat, TX.lon);
+    for (const spread of [ 1e-6, 1e-9, 1e-20, 0 ]) {
+        const pr = idx.map((q, k) => ({ i: q.i, j: q.j, tau_s: taus[k], spread_s: spread }));
+        const s = dsp.tdoa_solve_position(R, pr, {});
+        const err = dsp.tdoa_distance_m(s.lat, s.lon, TX.lat, TX.lon);
+        assert.ok(err < 10, `spread ${spread}: ${err} m from the transmitter (chi2/ndf ${s.chi2_ndf})`);
+    }
+    // one group whose spreads span the whole range: a pair that agreed exactly (0),
+    // one that agreed to the last bit (5.9e-20) and one that is a microsecond sloppy
+    // (1e-3). Weighted, that is 1e14 next to 1e6, and the curvature of the fit is
+    // eight orders of magnitude stiffer in one direction than the other. An undamped
+    // Gauss-Newton step from a coarse scan point then overshoots so badly that no
+    // fraction of it down to 1/512 lowers the cost: measured before the step was
+    // damped, this group came back 280 km from the transmitter at chi2/ndf 8e23.
+    const mixed = idx.map((q, k) => ({ i: q.i, j: q.j, tau_s: taus[k],
+                                       spread_s: [ 0, 5.9e-20, 1e-3 ][k] }));
+    const sm = dsp.tdoa_solve_position(R, mixed, {});
+    const sm_err = dsp.tdoa_distance_m(sm.lat, sm.lon, TX.lat, TX.lon);
+    assert.ok(sm_err < 10, `mixed spreads: ${sm_err} m, chi2/ndf ${sm.chi2_ndf}`);
+    assert.strictEqual(sm.used, 3, 'no pair was dropped on the way');
+    assert.ok(isFinite(sm.chi2_ndf), 'and the residuals are explainable by those spreads');
+
+    // a pair with no spread reported is still a measurement, and a group with no
+    // spread anywhere has no uncertainty scale: chi2 is then not a number that means
+    // anything, so it is reported as one that is missing rather than as the bare sum
+    // of squared residuals
+    const noscale = idx.map((q, k) => ({ i: q.i, j: q.j, tau_s: taus[k] }));
+    const sn = dsp.tdoa_solve_position(R, noscale, {});
+    assert.strictEqual(sn.used, 3, 'the pairs are fitted');
+    assert.ok(Number.isNaN(sn.chi2) && Number.isNaN(sn.chi2_ndf),
+        `no spread, no chi2: ${sn.chi2} / ${sn.chi2_ndf}`);
+
+    // a pair that is genuinely noisier still pulls the answer less
+    const noisy = idx.map((q, k) => ({ i: q.i, j: q.j, tau_s: taus[k] + (k === 0 ? 1e-6 : 0),
+                                       spread_s: k === 0 ? 1e-3 : 1e-6 }));
+    const moved = dsp.tdoa_solve_position(R, noisy, {});
+    const kept = dsp.tdoa_solve_position(R, idx.map((q, k) => ({ i: q.i, j: q.j, tau_s: taus[k], spread_s: 1e-6 })), {});
+    assert.ok(dsp.tdoa_distance_m(moved.lat, moved.lon, kept.lat, kept.lon) < 50,
+        `a 1e-3 s spread pair barely moves the fit: ${dsp.tdoa_distance_m(moved.lat, moved.lon, kept.lat, kept.lon)} m`);
+}
+
 // ---- distances on the same sphere the reference uses ----
 {
     // one degree of latitude on a 6371 km sphere

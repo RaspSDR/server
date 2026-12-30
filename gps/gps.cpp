@@ -196,6 +196,14 @@ static void gps_callback(struct gps_data_t* gpsdata) {
 
     if (TIME_SET == (TIME_SET & gps_handle.set)) {
         double d = gps_handle.fix.time.tv_sec;
+
+        // The offset that turns gpsd's UTC second into the GPS second the receiver
+        // counts. gpsd applies one whether or not it tells us, so a reported zero
+        // means the driver never decoded it from this receiver, not that there is
+        // no offset; fall back to the published table rather than stamping samples
+        // against a second that is tens of seconds short.
+        int leap_sec = gps_leap_sec_used(gps_handle.leap_seconds, d);
+
         if (d != 0) {
             // gpsd counts seconds from the Unix epoch, and the receiver counts
             // them from the GPS one, on a week that starts on a different day.
@@ -204,9 +212,9 @@ static void gps_callback(struct gps_data_t* gpsdata) {
             // place in the GPS week goes through gps_time.h instead.
             update_gps_info_before(((int)d / 60 / 60) % 24, ((int)d / 60) % 60);
 
-            gps.StatWeekSec = gps_sec_in_week(d, gps_handle.leap_seconds);
-            gps.StatDay = gps_day_in_week(d, gps_handle.leap_seconds);
-            gps.StatDaySec = gps_sec_in_day(d, gps_handle.leap_seconds);
+            gps.StatWeekSec = gps_sec_in_week(d, leap_sec);
+            gps.StatDay = gps_day_in_week(d, leap_sec);
+            gps.StatDaySec = gps_sec_in_day(d, leap_sec);
 
             // Leave the clock correction waiting on a solution whose second cannot
             // be named, rather than stamping samples against one of the wrong grid.
@@ -214,10 +222,11 @@ static void gps_callback(struct gps_data_t* gpsdata) {
                 t_rx = gps.StatWeekSec;
         }
 
-        // Until gpsd decodes the leap offset the second above is UTC-based, which
-        // is a known tens-of-seconds error; say so instead of reporting no offset.
-        gps.delta_tLS = gps_handle.leap_seconds;
-        gps.tLS_valid = gps_handle.leap_seconds != 0;
+        // The offset the second above was actually named with, so the GPS page
+        // shows what the stamps use rather than whether this receiver happens to
+        // broadcast it. Zero only when there was no usable time at all.
+        gps.delta_tLS = (leap_sec > 0) ? leap_sec : 0;
+        gps.tLS_valid = leap_sec > 0;
     }
 
     if (LATLON_SET == (LATLON_SET & gps_handle.set)) {

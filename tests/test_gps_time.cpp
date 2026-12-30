@@ -66,6 +66,64 @@ int main() {
     double no_leap = gps_sec_in_week(FIX_UNIX, 0);
     REQUIRE(fabs((week_sec - no_leap) - (double)FIX_LEAP) < 1e-6);
 
+    // ---- the offset in force at a Unix second ----
+    // The receiver on the bench reported leap_seconds 0 while naming samples
+    // eighteen seconds from the wrong second, because the offset gpsd applies and
+    // the offset gpsd passes to a client are not the same thing: an NMEA receiver
+    // never broadcasts it. So the offset has to come from the published table.
+    REQUIRE(gps_leap_sec(FIX_UNIX) == 18);
+    REQUIRE(gps_leap_sec(1483228800.0) == 18);      // 2017-01-01 00:00:00
+    REQUIRE(gps_leap_sec(1483228799.0) == 17);      // the second before it
+
+    // 2015-07-01 is mid-GPS-week, which is why the table is keyed by the Unix
+    // second; a table keyed by week number would be wrong for two of that week
+    REQUIRE(gps_leap_sec(1435708800.0) == 17);
+    REQUIRE(gps_leap_sec(1435708799.0) == 16);
+
+    // the GPS epoch, the first row that covers it, and the instant before that
+    REQUIRE(gps_leap_sec(GPS_UNIX_EPOCH) == 0);
+    REQUIRE(gps_leap_sec(315532800.0) == 0);        // 1980-01-01
+    REQUIRE(gps_leap_sec(315532799.0) == -1);       // not covered by the table
+    REQUIRE(gps_leap_sec(0.0) == -1);               // a zeroed fix
+    REQUIRE(gps_leap_sec(-1.0) == -1);
+
+    // the table names the second that was missing on the bench
+    REQUIRE(fabs(gps_sec_in_week(FIX_UNIX, gps_leap_sec(FIX_UNIX)) - 264308.0) < 1e-6);
+
+    // what the same fix looked like with the zero gpsd reported: the same
+    // plausible range, eighteen seconds away, which is the whole defect
+    REQUIRE(fabs(gps_sec_in_week(FIX_UNIX, 0) - 264290.0) < 1e-6);
+
+    // a receiver that did report an offset is believed; the table is the fallback
+    REQUIRE(gps_leap_sec_used(17, FIX_UNIX) == 17);
+    REQUIRE(gps_leap_sec_used(0, FIX_UNIX) == 18);
+    // and a time the table cannot name stays unnameable
+    REQUIRE(gps_leap_sec_used(0, 0.0) == -1);
+
+    // ---- the table itself ----
+    // Rows are the instants an offset starts at, so they have to run forward and
+    // step by exactly one second each: a mistyped value or a skipped row shows up
+    // here as well as at the boundaries above.
+    int table_n = (int)(sizeof(gps_leap_sec_table) / sizeof(gps_leap_sec_table[0]));
+    REQUIRE(table_n > 1);
+    for (int i = 0; i < table_n; i++) {
+        REQUIRE(gps_leap_sec(gps_leap_sec_table[i].unix_sec) == gps_leap_sec_table[i].leap_sec);
+        if (i > 0) {
+            REQUIRE(gps_leap_sec_table[i].unix_sec > gps_leap_sec_table[i - 1].unix_sec);
+            REQUIRE(gps_leap_sec_table[i].leap_sec == gps_leap_sec_table[i - 1].leap_sec + 1);
+        }
+    }
+    // the table has to reach the instant the tests above are pinned at
+    REQUIRE(gps_leap_sec_table[table_n - 1].unix_sec <= FIX_UNIX);
+
+    // Crossing a leap second moves the GPS second by two, because Unix counts that
+    // UTC day 86400 seconds while the day really had 86401. The tick grid the
+    // stamps are measured on does not move that way, so a receiver that runs across
+    // a leap second has to re-anchor rather than assume the two keep step.
+    double across = gps_sec_in_week(1435708800.0, gps_leap_sec(1435708800.0)) -
+                    gps_sec_in_week(1435708799.0, gps_leap_sec(1435708799.0));
+    REQUIRE(fabs(across - 2.0) < 1e-6);
+
     // ---- week rollover: the second wraps, the day wraps with it ----
     double just_before = gps_sec_in_week(GPS_UNIX_EPOCH + GPS_WEEK_SEC - 1.0, 0);
     REQUIRE(fabs(just_before - (GPS_WEEK_SEC - 1.0)) < 1e-6);

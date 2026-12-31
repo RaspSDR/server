@@ -376,10 +376,12 @@ them to IQ mode and decodes the GPS stamp from the sound-stream packets, samples
 one channel with the TDoA panel's own collector (`tdoa_collect.js` loaded into a
 page on the receiver; `--tdoa-freq`, `--tdoa-seconds`) and checks the collected
 stamps pass the panel's own axis check, then listens with several sessions at
-once. It also reports the GNSS serial-link witness (`gps_link=`, `gps_rx_rate=`,
-and that rate as a fraction of the configured baud) without failing on it: a
+once. It also reports the GNSS serial-link witness (`gps_link=`, `gps_rx_rate=`
+divided by the `gps_baud=` the receiver itself publishes) without failing on it: a
 silent link is a bench fault the operator has to be told about, not a server
-defect, while a word that contradicts its own byte rate is.
+defect, while a word that contradicts its own byte rate is. With no `gps_baud=` on
+an older receiver it prints the bytes and says no fraction, rather than assuming a
+speed.
 Whether a TDoA sampler connection must be admitted or refused follows
 `sample_clock=`: on a receiver that is not stamping, its own explained refusal is
 the pass, and that judgement is pinned without hardware by
@@ -456,7 +458,10 @@ curl -fsS http://web-888.local:8073/status
 ```
 
 The GPS path on the target has no client tools to look at. gpsd 3.25 runs
-`-p -n -f 8N1 -s 9600 ... /dev/ttyPS1 /dev/pps0` (`-p` = never reconfigure the
+`-p -n -f 8N1 -s <baud> ... /dev/ttyPS1 /dev/pps0`, where `<baud>` is the speed
+the boot-time probe heard the module answer at ("GNSS line speed" below; an image
+built before it, and any image whose probe heard nothing, says `-s 9600`). Read it
+with `ps | grep gpsd` rather than assuming it (`-p` = never reconfigure the
 receiver, `-n` = poll without waiting for a client, `-P` = pidfile, not packet
 style), there is no `gpspipe`/`cgps`/`gpsmon` installed, and busybox `nc` cannot
 speak the request protocol: it sends no greeting and answers every JSON line with
@@ -502,13 +507,21 @@ there and counted nothing (the bench module in a boot where it never spoke:
 while `no counter` means the build has no such uart, which is what the native
 harness reports and what `tools/test-native-browser.sh` asserts.
 
-`gps_rx_rate=` is also the only witness of the 9600-baud saturation tracked as
-T37: NMEA here is 8N1, ten bits per character, so 9600 baud carries 960 B/s and
-the bench measured 10190 bytes in the ~11 s after power-on (~926 B/s, 96 % of the
-port). `sample_clock_gps_diff=` cannot show that defect any more -- it reports the
-lag of a report that arrived, and says `none` about one that never did -- so any
-change to the configured rate has to be judged by this byte rate going down as a
-fraction of the port, not by the fix arriving sooner.
+`gps_rx_rate=` is also the witness of the line-load problem tracked as T37, and
+`gps_baud=` beside it is the number to divide it by. NMEA here is 8N1, ten bits
+per character, so a port carries baud/10 B/s at all: the bench module emitted 10190
+bytes in the ~11 s after one power-on (926 B/s, 96 % of a 9600 port), and its
+steady-state load is about 446 B/s, which is 46 % of that port and 3 % of an
+115200 one. `sample_clock_gps_diff=` cannot show that defect -- it reports the lag
+of a report that arrived and says `none` about one that never did -- so the rate is
+judged as a fraction of the port, not by the fix arriving sooner.
+
+The denominator is published rather than assumed because the speed is no longer
+fixed: the server reads it from `/etc/conf.d/gpsd-rate`, the same file
+`/etc/conf.d/gpsd` sources into the daemon's `-s`, so the two cannot disagree. A
+build with no such file reports `gps_baud=none`, which `tools/test-native-browser.sh`
+asserts; nothing in the tree guesses 9600 for a reader that has no speed to divide
+by.
 
 ### GNSS line speed
 
@@ -541,9 +554,49 @@ all: the tool refuses while gpsd holds the port (exit 2, read from the pidfile),
 each of the six probes measures 2100 ms for a 2 s window, the fallback 9600 is
 written, the service reports `gpsd will use 9600 (exit 3, ...)`, a rate file
 handed 115200 makes the daemon start `-s 115200`, and a card `GPS_LINK_WANTED`
-reaches the tool. **The raise itself, and the before/after byte-load numbers T37
-is judged by, are still owed to a module that answers.** The model in
-`tests/fake_atgm336h.py` is what pins them meanwhile.
+reaches the tool. The model in `tests/fake_atgm336h.py` is what pins the change
+itself meanwhile.
+
+With a module that answered, the same day, the change and its numbers: a
+`--wanted 9600` run against a module resting at 115200 reported
+`the receiver answers at 115200`, sent `$PCAS01,1*1D`, and measured 2230 bytes in
+5 s there -- 60 checksummed sentences, 0 bad checksums, 446 B/s, 46 % of the port.
+A `--wanted 115200` run five minutes later reported `the receiver answers at 9600`,
+sent `$PCAS01,5*19`, and measured 2230 bytes in 5 s -- the same 60 sentences, the
+same 446 B/s, now 3 % of the port. Same module, same sentence set, one hour apart:
+the load is a property of the receiver and the percentage is a property of the
+line, which is why `gps_baud=` travels with `gps_rx_rate=`. Listening at a speed
+the module does not answer at is also what `--min-valid` is for: at 115200 while
+the module was at 9600 the uart counted 19935 bytes and not one of them carried a
+valid checksum.
+
+Two things about the probe that only a live module showed. The `$PCAS01` rate is
+taken by the module and holds until its power is lost, so a bench that has been
+raised once answers at 115200 across service restarts -- the boot probe's `reason:
+heard at 115200` is the expected reading on such a boot, not evidence that the
+change happened that day. And `--identity` asked before the discovery asks at the
+fallback speed: it printed `no $GPTXT reply at 9600` for a module answering 60
+sentences every 5 s at 115200, which is why it now runs after the speed is known.
+
+When the module is silent, the fault is not in software, and the way to show that
+is to take the port away from every reader. On 2027-01-01, after a reboot that
+produced `no reply at any scanned speed` at boot: with `sdrd` and `gpsd` both
+stopped, 5 s at each of six speeds counted **0 bytes** on `ttyPS1` -- not garbage,
+nothing -- while `pps.-1` in `/proc/interrupts` held at its single
+bitstream-reload edge. No serial and no pulse means the module is not running, not
+that its line is misframed; framing noise still counts as received bytes, as the
+19935 above shows. The uart's own receive path is proved good on this board by the
+same bench an hour earlier, which had counted 586901 bytes on that port. So what
+remains is the module, its supply and its connector, and the operator's next step
+is a meter and a spare module rather than another reboot.
+
+Read the counters with the running binary in mind. `/proc/tty/driver/xuartps`
+counts only while some process holds the port open, and the deployed
+`Web888_v2026.1227` restarts gpsd whenever it sees no fix, so on that build the
+counters advance in bursts and both rx and tx freeze together between restarts.
+That looks like a dead module and is not one: a dead module shows tx advancing
+while rx stays at zero. The restart logic is gone at HEAD, so a build from this
+tree holds the port for its whole life and the counters are continuous.
 
 The boot itself was checked after putting the service into the card's apkovl
 (`lbu add` the three paths and `lbu commit`, which is what the image build does):
@@ -754,7 +807,9 @@ The Vivado design and the kernel driver live in the parent image repository
   `GPS_WITNESS_MAX_AGE_S` in `gps/gps.cpp` goes back to `none`.
   `tests/receiver_device_check.js` fails it above two whole seconds, which is
   seconds of lag on any receiver here; the sub-second healthy reading is still
-  owed on the bench (TODO.txt T51, T37).
+  owed on the bench (TODO.txt T51). The line load on the other side of that
+  sentence is measured now ("GNSS line speed"), but every boot since has had a
+  module silent enough that a solution never arrived to be timed.
   A receiver with nothing on its antenna still stamps. Decimated by `rx_decim`,
   an input with no signal in it lands under 1 LSB of the int16 the IQ wire
   carries, so every sample is an exact zero; `snr=` and `ant_connected=` in

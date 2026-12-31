@@ -222,9 +222,25 @@ async function receiveSession(browser, freq_khz, collect_iq) {
     // on the wrong second, and nothing a client can see would tell it.
     if (stampsUsable && gpsDiff !== 'none') {
         const diff = Number(gpsDiff);
-        check(Number.isFinite(diff) && Math.abs(diff) <= 0.25,
-            'the PPS second and the solution second are the same second',
-            `sample_clock_gps_diff=${gpsDiff}`);
+        // What this number can and cannot say. It is measured at the receiver and
+        // compares whole seconds, and the second it compares against is the one the
+        // last solution named, so it carries the age of that solution: a receiver
+        // updating once a second names second N in a solution the edge at N+1 can
+        // only ever compare against N, which is -1 s with a perfectly healthy link.
+        // Interleaving the arrival of a sentence with the edge that follows it makes
+        // two epochs the floor.
+        //
+        // Above that floor it is the serial path: the same number on this bench
+        // measured -5.000 and -6.000 while the module's 9600 port was carrying 91-100
+        // % of its own NMEA load and the sentences were seconds late (T37). So more
+        // than two whole seconds of distance is that defect, and it is what this
+        // check is for; getting the bound down again needs the witness itself to
+        // stop including the solution's age (measured when the solution arrives, not
+        // when the next edge is read), which is TODO.txt T51.
+        check(Number.isFinite(diff) && Math.abs(diff) <= 2.0,
+            'the solution second is not seconds behind the PPS second',
+            `sample_clock_gps_diff=${gpsDiff} (two solution epochs is the floor;` +
+            ' the 9600-baud saturation measured -5.000 to -6.000)');
     }
     check(stampsUsable ? tdoaCh >= 0 : tdoaCh === -1,
         'tdoa_ch agrees with the sample clock state',

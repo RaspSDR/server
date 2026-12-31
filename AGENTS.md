@@ -573,6 +573,15 @@ The Vivado design and the kernel driver live in the parent image repository
   It is published rather than judged, because how much lag to accept is the
   operator's call, and it is the only witness that the clock the PPS timestamps
   come from is at the right absolute second.
+  Its floor is not zero. The comparison is made when an edge is read, against the
+  second the last solution named, so it carries that solution's age: a receiver
+  resolving once a second can only ever be one epoch behind the next edge, and
+  interleaving a sentence with the edge after it makes two epochs the floor.
+  Measured here, -1.000 with solution ages of 0-1 s is a healthy link, while
+  -5.000 to -6.000 was the 9600-baud port carrying 91-100 % of its own NMEA load.
+  `tests/receiver_device_check.js` fails it above two whole seconds; getting that
+  bound down means measuring when the solution arrives rather than when the next
+  edge is read (TODO.txt T51).
   A receiver with nothing on its antenna still stamps. Decimated by `rx_decim`,
   an input with no signal in it lands under 1 LSB of the int16 the IQ wire
   carries, so every sample is an exact zero; `snr=` and `ant_connected=` in

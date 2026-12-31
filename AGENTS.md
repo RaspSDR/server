@@ -433,6 +433,17 @@ and its `PPS` sample is the edge, so `#*` on PPS with a microsecond sample and
 `#x` on GPS with a multi-second sample says the serial path is late rather than
 the antenna being wrong.
 
+Read the PPS half of that with care. `/dev/pps0` on this board is the PL-side
+input, and on the bench it has only ever registered the pulse a bitstream reload
+makes: the `pps.-1` line in `/proc/interrupts` counted exactly one edge per
+`zynqsdr: device is openning`, one or two per boot, never 1PPS. A PPS refclock that
+never reaches here is therefore normal and says nothing about the antenna. What
+reports whether the edge the stamps are measured from is arriving is
+`/status sample_clock=`, which reads the FPGA's own anchor. What reports whether the
+module is answering at all is the `ttyPS1` receive count in
+`/proc/tty/driver/xuartps`: readable while gpsd holds the port, and zero for a dead
+module.
+
 Build the ARM release on the host and verify the artifact before deployment:
 
 ```sh

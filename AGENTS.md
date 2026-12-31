@@ -338,7 +338,11 @@ them to IQ mode and decodes the GPS stamp from the sound-stream packets, samples
 one channel with the TDoA panel's own collector (`tdoa_collect.js` loaded into a
 page on the receiver; `--tdoa-freq`, `--tdoa-seconds`) and checks the collected
 stamps pass the panel's own axis check, then listens with several sessions at
-once. It changes no setting and refuses to run while users are connected:
+once. Whether a TDoA sampler connection must be admitted or refused follows
+`sample_clock=`: on a receiver that is not stamping, its own explained refusal is
+the pass, and that judgement is pinned without hardware by
+`tests/test_device_check_branches.js`. It changes no setting and refuses to run
+while users are connected:
 
 ```sh
 WEBSDR_DEVICE_URL=http://web-888.local:8073/ npm run test:device

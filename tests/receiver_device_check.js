@@ -20,7 +20,12 @@
 const http = require('http');
 const path = require('path');
 
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+// Required when a run starts, not when the file is read: the judgement rules below
+// are unit-tested, and that test has to load this file on a machine with no
+// browser installed.
+function browser_launcher() {
+    return require(process.env.PLAYWRIGHT_MODULE || 'playwright').chromium;
+}
 
 function arg(name, dflt) {
     const i = process.argv.indexOf('--' + name);
@@ -177,6 +182,43 @@ async function receiveSession(browser, freq_khz, collect_iq) {
     return session;
 }
 
+// What the panel's sampler connection has to report, given what /status says the
+// sample clock is. The first run against real hardware got this backwards: it
+// asserted acceptance unconditionally, so a receiver correctly publishing
+// tdoa_ch=-1 -- rx/iq_stamp.h turns a sampler away whenever either sample clock
+// half is not locked -- both failed "takes a TDoA-identified sound stream" and
+// passed "an unstamped receiver refuses to be sampled". One question, one answer
+// per receiver state: locked is admitted, not locked is refused.
+function sampler_outcome(locked, info, transport_reason) {
+    const admitted = info.state !== 'refused';
+    return {
+        ok: locked ? admitted : !admitted,
+        what: locked ? 'the receiver takes a TDoA-identified sound stream'
+                     : 'the receiver turns a TDoA-identified sound stream away',
+        detail: `state=${info.state} reason=${info.reason || transport_reason || ''}` +
+            ` tdoa_ch=${info.tdoa_ch}`
+    };
+}
+
+// The other half: turning a sampler away is only useful if the reason names
+// something the operator can act on -- the anchor, the stamp, the channel limit or
+// GPS. A bare "refused" tells nobody whether to fix the antenna, the bitstream or
+// the driver, and the whole point of the state fields is that they can tell.
+function refusal_wording(info, transport_reason) {
+    const said = `${info.reason || ''} ${info.axis || ''}`;
+    return {
+        ok: /anchor|stamp|channel|GPS/i.test(said),
+        what: 'an unstamped receiver refuses to be sampled, and says why',
+        detail: `state=${info.state} reason=${info.reason || transport_reason || ''}`
+    };
+}
+
+module.exports = { sampler_outcome, refusal_wording };
+
+// A run needs a receiver on the other end of the URL, so only a direct
+// invocation starts one; tests/test_device_check_branches.js loads the file for
+// the rules.
+if (require.main === module)
 (async () => {
     console.log(`device receiver check against ${baseUrl}`);
 
@@ -277,7 +319,7 @@ async function receiveSession(browser, freq_khz, collect_iq) {
     const claimsLocked = sampleClock === 'locked';
 
     // ---- 2. a client can receive, and the wire agrees with the claim ----
-    const browser = await chromium.launch({ headless: !process.argv.includes('--headed') });
+    const browser = await browser_launcher().launch({ headless: !process.argv.includes('--headed') });
     let session = null;
 
     try {
@@ -477,8 +519,8 @@ async function receiveSession(browser, freq_khz, collect_iq) {
         await panelPage.close();
 
         const info = sampled.info || {};
-        check(sampled.connected && info.state !== 'refused', 'the receiver takes a TDoA-identified sound stream',
-            `state=${info.state} reason=${info.reason || sampled.reason_text || ''} tdoa_ch=${info.tdoa_ch}`);
+        const outcome = sampler_outcome(claimsLocked, info, sampled.reason_text);
+        check(outcome.ok, outcome.what, outcome.detail);
 
         if (claimsLocked) {
             check(sampled.connected && info.packets > 0, 'the sampler connection receives IQ packets',
@@ -536,9 +578,8 @@ async function receiveSession(browser, freq_khz, collect_iq) {
         } else {
             // a receiver that is not stamping has to turn the panel away in its own
             // words rather than ship IQ whose second measures nothing
-            check(!sampled.connected || /anchor|stamp|channel|GPS/i.test(`${info.reason} ${info.axis}`),
-                'an unstamped receiver refuses to be sampled, and says why',
-                `state=${info.state} reason=${info.reason}`);
+            const said = refusal_wording(info, sampled.reason_text);
+            check(said.ok, said.what, said.detail);
         }
         check(panelErrors.length === 0, "the TDoA modules run clean in the receiver's own page",
             panelErrors.slice(0, 3).join(' | '));

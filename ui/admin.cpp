@@ -1108,9 +1108,10 @@ void c2s_admin(void* param) {
                 // report what the daemon knows, which stays "no fix" whether the
                 // module is silent or the port cannot carry what it emits, so the
                 // page has to say which of those it is looking at.
+                gps_link_t link = gps_link_snapshot();
                 char gps_rx_rate_str[32];
-                if (gps_link.rx_rate >= 0.0)
-                    snprintf(gps_rx_rate_str, sizeof(gps_rx_rate_str), "%.0f", gps_link.rx_rate);
+                if (link.rx_rate >= 0.0)
+                    snprintf(gps_rx_rate_str, sizeof(gps_rx_rate_str), "%.0f", link.rx_rate);
                 else
                     snprintf(gps_rx_rate_str, sizeof(gps_rx_rate_str), "null");
 
@@ -1119,7 +1120,7 @@ void c2s_admin(void* param) {
                                        ",\"gps_link\":\"%s\",\"gps_rx_rate\":%s}",
                                    gps.acquiring ? 1 : 0, gps.tracking, gps.good, gps.fixes, gps.fixes_min, adc_clock_system() / 1e6, clk.adc_gps_clk_corrections, clk.is_corr ? 1 : 0,
                                    sample_clock_reason_name(sample_clock_state()), sample_clock_reason_name(sample_clock_pps_state()), gps_time_diff_str,
-                                   gps_link_state_name(&gps_link), gps_rx_rate_str);
+                                   gps_link_state_name(&link), gps_rx_rate_str);
 
                 send_msg_encoded(conn, "MSG", "gps_update_cb", "%s", kstr_sp(sb));
                 kstr_free(sb);

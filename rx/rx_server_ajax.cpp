@@ -728,9 +728,10 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
         // gps_link= is what the byte counter says, and gps_rx_rate= is the bytes/s
         // the last interval measured (960 B/s is the whole of a 9600 8N1 port, so
         // a rate at that ceiling is a saturated link rather than a fast one).
+        gps_link_t link = gps_link_snapshot();
         char gps_rx_rate_str[32];
-        if (gps_link.rx_rate >= 0.0)
-            snprintf(gps_rx_rate_str, sizeof(gps_rx_rate_str), "%.0f", gps_link.rx_rate);
+        if (link.rx_rate >= 0.0)
+            snprintf(gps_rx_rate_str, sizeof(gps_rx_rate_str), "%.0f", link.rx_rate);
         else
             snprintf(gps_rx_rate_str, sizeof(gps_rx_rate_str), "none");
 
@@ -835,7 +836,7 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
                  sample_clock_reason_name(sample_clock_state()),
                  sample_clock_reason_name(sample_clock_pps_state()),
                  gps_time_diff_str,
-                 gps_link_state_name(&gps_link), gps_rx_rate_str,
+                 gps_link_state_name(&link), gps_rx_rate_str,
                  timer_sec(),
                  1, 1,
                  utc_ctime_r(buf),

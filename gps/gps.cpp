@@ -261,6 +261,13 @@ static void gps_link_task(void* param) {
     }
 }
 
+gps_link_t gps_link_snapshot() {
+    lock_enter(&gps_lock);
+    gps_link_t copy = gps_link;
+    lock_leave(&gps_lock);
+    return copy;
+}
+
 static void pps_task(void* param) {
     fpga_start_pps();
     clock_reset_correction();

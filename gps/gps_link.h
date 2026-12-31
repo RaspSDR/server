@@ -196,3 +196,10 @@ static inline const char* gps_link_state_name(const gps_link_t* link) {
 }
 
 extern gps_link_t gps_link;
+
+// A copy of the link state taken under the lock the sampler writes it under.
+// The published word and the published rate have to describe the same interval:
+// a state from one reading beside a byte count from the next is a contradiction
+// no reader can tell apart from a defect, and /status, the GPS page and the bench
+// check all show the two together.
+gps_link_t gps_link_snapshot();

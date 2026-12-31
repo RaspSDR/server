@@ -34,10 +34,23 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
 
+      # the reference TDoA recordings that js_test_tdoa_reference_iq measures the
+      # browser modules against are fetched by tools/get-tdoa-reference-iq.sh,
+      # pinned by upstream commit and by a sha256 per file; caching them keeps
+      # the check off GitHub's unauthenticated blob rate limit
+      - name: Cache the reference TDoA recordings
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/web888/tdoa-reference
+          key: tdoa-reference-490b3154a7716f476248d123077125abc5b2c97b
+
       # the runner log needs repository access to read, so name the failed
       # tests in the check itself: the CTest failure summary and, when CTest
       # was not the problem, the first exception from the browser harness
       - name: Build and verify native host harness
+        env:
+          # raises the GitHub API limit above the 60/h an anonymous caller gets
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           npm test 2>&1 | tee harness.log
           status=${PIPESTATUS[0]}

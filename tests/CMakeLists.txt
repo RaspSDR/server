@@ -300,8 +300,10 @@ endif()
 # The reference-recording check needs the TDoA project's IQ files, which are not
 # in this repository. It runs wherever TDOA_IQ_DIR points at them -- ctest passes
 # its own environment to the test -- and reports SKIP elsewhere, so it is
-# registered unconditionally and the SKIP is what CI sees. `ctest -L reference`
-# selects it on a bench that has the archive.
+# registered unconditionally. tools/test-native-browser.sh fetches the pinned
+# corpus with tools/get-tdoa-reference-iq.sh before CTest, which is what makes CI
+# run it; `ctest -L reference` selects it on its own, and a SKIP means the corpus
+# is missing rather than that the check passed.
 if(NODE_COMMAND)
 add_test(
     NAME js_test_tdoa_reference_iq

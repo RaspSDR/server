@@ -30,6 +30,22 @@ cmake -S . -B "$build_dir" \
     -DNATIVE_HARNESS=ON \
     -DENABLE_HDFL=OFF
 cmake --build "$build_dir" --parallel "${BUILD_JOBS:-$(nproc)}"
+
+# The whole-chain TDoA check -- block stamps to sample axis, axis to correlation,
+# correlation to a position fit -- measures this repository's browser modules
+# against the reference TDoA project's own recordings, which are not vendored
+# here. Getting them before CTest is what makes that check part of CI instead of
+# a step someone has to remember: without TDOA_IQ_DIR the test reports SKIP and
+# CTest still passes, so the run says out loud which of the two happened.
+if [ -z "${TDOA_IQ_DIR:-}" ]; then
+    if TDOA_IQ_DIR=$(tools/get-tdoa-reference-iq.sh); then
+        export TDOA_IQ_DIR
+        echo "tdoa_reference: corpus at $TDOA_IQ_DIR, js_test_tdoa_reference_iq will run"
+    else
+        echo "tdoa_reference: no corpus, js_test_tdoa_reference_iq will report SKIP"
+    fi
+fi
+
 ctest --test-dir "$build_dir" --output-on-failure
 
 mkdir -p "$fixture_root"

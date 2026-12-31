@@ -78,7 +78,11 @@ Treat ARM/Alpine behavior as authoritative.
   cross-compile toolchain, `tools/test-native-browser.sh` and
   `tools/test-native-update.sh` build and drive the native browser harness, and
   `tools/get-tdoa-reference-iq.sh` fetches the reference TDoA recordings the
-  whole-chain TDoA check measures against.
+  whole-chain TDoA check measures against. `tools/gps-link-config.sh` is a
+  target program, not a build helper: it runs at boot on the receiver, finds the
+  line speed the GNSS module actually answers NMEA at, raises it, and writes that
+  speed for the gpsd start script to use. The image copies it to
+  `/media/mmcblk0p1/`; see "GNSS line speed" under "WEB-888 hardware validation".
 - `build/`: generated output. Never hand-edit or commit generated files from
   this directory.
 
@@ -334,6 +338,17 @@ Tests such as `tests/test_update_channel_check.js` run the browser scripts in a
 Node `vm` context. Prefer that for client-side ordering and state changes a
 browser harness would reach only by chance.
 
+`tests/test_gps_link_config.js` drives `tools/gps-link-config.sh` against
+`tests/fake_atgm336h.py`, a pty model of the CASIC module on `/dev/ttyPS1`: it
+knows the `$PCAS01` baud enum, the `$PCAS03` sentence mask, the byte budget of
+the speed it is set to, that its speed setting is volatile across a restart, and
+that a host uart set to a different speed gets framing noise rather than
+sentences. That is what pins the order of a rate change -- discover by listening,
+move the receiver before the uart, verify at the new speed, roll back, and write
+down only a speed that was heard -- because the bench module has driven no bytes
+at all since 2026-12-31 and cannot be asked. It needs `python3` with `pty` and
+`termios` and reports SKIP without them.
+
 `tests/test_tdoa_reference_iq.js` is the corpus-scored layer above that: it puts
 the reference TDoA project's own DCF77 recordings through
 `web/extensions/TDoA/tdoa_stamps.js` and `tdoa_dsp.js` and requires the lags and
@@ -494,6 +509,65 @@ port). `sample_clock_gps_diff=` cannot show that defect any more -- it reports t
 lag of a report that arrived, and says `none` about one that never did -- so any
 change to the configured rate has to be judged by this byte rate going down as a
 fraction of the port, not by the fix arriving sooner.
+
+### GNSS line speed
+
+The image no longer assumes that speed. `/etc/init.d/gps-link` runs in the
+default runlevel ahead of gpsd (`before gpsd` in its own `depend()`) and runs
+`sh /media/mmcblk0p1/gps-link-config.sh`, which listens at each candidate speed
+and counts sentences whose checksum is right, raises the module with `$PCAS01`
+before flipping the local uart, verifies by listening again, rolls back if the
+receiver refused, and writes the speed it last *heard* to
+`/etc/conf.d/gpsd-rate`. `alpine/etc/conf.d/gpsd` sources that file and builds
+`-s $GPSD_BAUD` from it, falling back to 9600. The daemon's own `-p` means it
+never reconfigures the receiver, so this is the only thing that decides the line
+speed. Check which one won with `ps | grep gpsd`, and the reason for a fallback
+in the first comment lines of `/etc/conf.d/gpsd-rate`.
+
+An operator pins it by putting `GPS_LINK_WANTED=<baud>`, or an empty value to
+leave the module exactly as found, in `/media/mmcblk0p1/gps-link.conf`; the card,
+because `/etc` is a RAM disk rebuilt from the apkovl. A `$PCAS01` setting is
+volatile until saved, so a power cycle returns the module to its stored speed and
+the probe has to run at every boot -- which is also why the file names a heard
+speed rather than a configured guess.
+
+The service exits 0 for a silent link (3), a refused change (4) and a change that
+left nothing answering (5), because all three wrote a usable rate and gpsd has to
+start on it. The whole scan costs about 20 s on the Cortex-A9 with a dead module;
+that is the boot delay in front of gpsd, not a hang.
+
+What was measured on the bench on 2026-12-31, with the module driving no bytes at
+all: the tool refuses while gpsd holds the port (exit 2, read from the pidfile),
+each of the six probes measures 2100 ms for a 2 s window, the fallback 9600 is
+written, the service reports `gpsd will use 9600 (exit 3, ...)`, a rate file
+handed 115200 makes the daemon start `-s 115200`, and a card `GPS_LINK_WANTED`
+reaches the tool. **The raise itself, and the before/after byte-load numbers T37
+is judged by, are still owed to a module that answers.** The model in
+`tests/fake_atgm336h.py` is what pins them meanwhile.
+
+Writing target-side serial code by hand has three traps here, all measured on the
+receiver. There is no `bash`, `python3` or `socat` on the target and the card is
+FAT with no executable bit, so this runs as POSIX `sh /media/mmcblk0p1/...` under
+busybox ash. `dd bs=512 count=1` -- `count>1` stays inside the uart until that
+many bytes have arrived, so a 4096 byte request is a four second block at 960 B/s.
+A read that finds nothing waits the whole VMIN/VTIME, so the read timeout, not the
+read count, sets the resolution of a measurement window: at `min 0 time 10` with
+the clock checked every four reads a 2 s window measured 4.16 s at 115200 and
+1.7 s at 38400, which is how the byte rate stopped meaning the interval it named;
+`min 0 time 2` with a clock check on every read measures 2100 ms. Time windows
+from `/proc/uptime`, not `date +%s`: one-second granularity turns a 2 s window
+into 1 s or 3 s.
+
+gpsd 3.25 tells its clients nothing about that speed -- `VERSION` and `DEVICELIST`
+arrive, `DEVICE_SET` never does -- so `devconfig_t.baudrate` is unreachable from
+the server, and the percentage in the device check has to keep coming from its own
+`--gps_baud`.
+
+Stop `sdrd` before holding the port for a link test. The deployed production
+binary still contains `/etc/init.d/gpsd restart` in its GPS retry path, so it
+restarts the daemon underneath a test whenever no report arrives; that call is
+gone from this tree (`5e991b8`), and the replacement backs off and reconnects to
+the socket instead.
 
 Build the ARM release on the host and verify the artifact before deployment:
 

@@ -245,6 +245,13 @@ The script uses all CPUs reported by `nproc`, starts `websdr.bin`, checks the
 the sound and waterfall WebSockets to reach the open state and verifies that
 received fake data advances the waterfall canvas.
 
+Ending a TDoA collection closes a sound connection that carries a block every
+~40 ms, so a block the server queued before it saw the close can reach the client
+after the client started closing, which Chromium reports as a page error. The
+browser test counts that one message, reports `pageCloseRace` in its summary, and
+fails above four occurrences; every other page error is still fatal. Do not
+switch the count off: it is what shows the race is still its expected size.
+
 CTest also runs the harness cases that need a browser page rather than a
 receiver connection: `native_mqtt`, `native_update` and `native_upload`. The
 last one drives the admin AJAX upload endpoints (`/PIX` for the station photo,

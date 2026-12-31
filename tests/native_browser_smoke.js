@@ -130,6 +130,17 @@ function fetchJson(url) {
     });
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors = [];
+    // Chromium's report of a data frame that arrived after the *page* had already
+    // started closing that WebSocket. The TDoA panel closes a sound connection that
+    // is carrying ~24 kB of IQ every 40 ms, and a block the server queued before it
+    // saw the close still reaches the client: nothing can recall a frame that is
+    // already on the wire, and there is no protocol command that lets a client stop
+    // the pump before closing. Measured at about one occurrence per three 30 s
+    // collections. What is checkable here is that the sampler gave the channel back
+    // (st.ws === null and users= returning to its baseline), so the frames in flight
+    // are counted and reported below rather than treated as a failure; every other
+    // page error stays fatal.
+    const closeRace = [];
 
     async function responsiveState(targetPage, viewport) {
         await targetPage.setViewportSize(viewport);
@@ -513,8 +524,13 @@ function fetchJson(url) {
     });
 
     page.on('console', message => {
-        if (message.type() === 'error')
-            errors.push(`console: ${message.text()}`);
+        if (message.type() !== 'error')
+            return;
+        if (/Data frame received after close/.test(message.text())) {
+            closeRace.push(message.text());
+            return;
+        }
+        errors.push(`console: ${message.text()}`);
     });
     page.on('pageerror', error => errors.push(`page: ${error.message}`));
 
@@ -3611,11 +3627,19 @@ function fetchJson(url) {
             passband.offscreen !== null)
             throw new Error(`invalid spectrum passband mapping: ${JSON.stringify(passband)}`);
 
+        // Bounded, so a tolerance cannot become a blindfold: the panel closes one
+        // sound stream, and a handful of queued blocks is what a block every ~40 ms
+        // looks like. Anything much larger means frames kept arriving long after a
+        // close, which is a server-side fault and not a race.
+        if (closeRace.length > 4)
+            throw new Error(`${closeRace.length} data frames after close: ${JSON.stringify(closeRace.slice(0, 6))}`);
+
         if (errors.length)
             throw new Error(errors.join('\n'));
 
         console.log(JSON.stringify({
-            ...state, extensionPanelAudit, uiFoundation, extensionThemes, drmThemeAssets, tdoaPanelAssets, tdoaPanelPage,
+            ...state, pageCloseRace: { count: closeRace.length, examples: closeRace.slice(0, 2) },
+            extensionPanelAudit, uiFoundation, extensionThemes, drmThemeAssets, tdoaPanelAssets, tdoaPanelPage,
             extensionFocus,
             cloudControlContrast,
             receiverResponsive, faxMobile, faxCollapse, extensionLayouts, drmPanelControls,

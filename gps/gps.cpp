@@ -398,7 +398,12 @@ static void gps_callback(struct gps_data_t* gpsdata) {
             // The DX schedule lookup wants the UTC time of day, which gpsd's own
             // seconds give directly, so it keeps them; everything that names a
             // place in the GPS week goes through gps_time.h instead.
-            update_gps_info_before(((int)d / 60 / 60) % 24, ((int)d / 60) % 60);
+            // The sample period is keyed on UTC time of day, read from the
+            // report's own seconds. Kept 64-bit: (int)d is a Unix time and stops
+            // fitting one in 2038.
+            int samp_hour, samp_min;
+            if (gps_utc_time_of_day(d, &samp_hour, &samp_min))
+                update_gps_info_before(samp_hour, samp_min);
 
             gps.StatWeekSec = gps_sec_in_week(d, leap_sec);
             gps.StatDay = gps_day_in_week(d, leap_sec);

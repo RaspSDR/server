@@ -299,6 +299,53 @@ int main() {
     REQUIRE(pps_edge_advance(298, before, 299, repeated));
     REQUIRE(!pps_edge_advance(298, before, 299, after));
 
+    // ---- the sample period the fixes rates are keyed by ----
+    //
+    // fixes_min=, fixes_hour= and the az/el satellite history are filed by the
+    // UTC hour and minute of the report's own seconds. Those seconds were cast
+    // through an int, which is a Unix time that stops fitting one on 2038-01-19.
+    int hour, minute;
+
+    // 2026-12-30 01:24:50 UTC, the instant the wrong seconds were seen at
+    REQUIRE(gps_utc_time_of_day(FIX_UNIX, &hour, &minute));
+    REQUIRE(hour == 1 && minute == 24);
+
+    // 2038-01-19 03:14:07 and :08 UTC, either side of the last instant a signed
+    // 32-bit count of seconds can hold. Nothing is asserted about what the cast
+    // did -- it is undefined, and on ARM it lands wherever the conversion
+    // instruction puts it -- only that these two instants name the same minute,
+    // which is the answer the period keys have to be.
+    REQUIRE(gps_utc_time_of_day(2147483647.0, &hour, &minute));
+    REQUIRE(hour == 3 && minute == 14);
+    REQUIRE(gps_utc_time_of_day(2147483648.0, &hour, &minute));
+    REQUIRE(hour == 3 && minute == 14);
+
+    // an hour later, and across midnight of the next day
+    REQUIRE(gps_utc_time_of_day(2147487247.0, &hour, &minute)); // 2038-01-19 04:14:07
+    REQUIRE(hour == 4 && minute == 14);
+    REQUIRE(gps_utc_time_of_day(2147558399.0, &hour, &minute)); // 2038-01-19 23:59:59
+    REQUIRE(hour == 23 && minute == 59);
+    REQUIRE(gps_utc_time_of_day(2147558400.0, &hour, &minute)); // 2038-01-20 00:00:00
+    REQUIRE(hour == 0 && minute == 0);
+
+    // and well past it, where a wrapped value would have been a different minute
+    // of a different day and the counters would never have rolled
+    REQUIRE(gps_utc_time_of_day(2223357753.0, &hour, &minute)); // 2040-06-15 07:22:33
+    REQUIRE(hour == 7 && minute == 22);
+
+    // the GPS epoch itself is the first instant that can name a period
+    REQUIRE(gps_utc_time_of_day(GPS_UNIX_EPOCH, &hour, &minute));
+    REQUIRE(hour == 0 && minute == 0);
+
+    // A time that is not a fix time cannot key a period either: a zeroed fix, a
+    // date before the GPS epoch, and a number too large to be a date at all.
+    REQUIRE(!gps_utc_time_of_day(0.0, &hour, &minute));
+    REQUIRE(!gps_utc_time_of_day(-1.0, &hour, &minute));
+    REQUIRE(!gps_utc_time_of_day(100000000.0, &hour, &minute));
+    REQUIRE(!gps_utc_time_of_day(1e18, &hour, &minute));
+    REQUIRE(!gps_utc_time_of_day(FIX_UNIX, NULL, &minute));
+    REQUIRE(!gps_utc_time_of_day(FIX_UNIX, &hour, NULL));
+
     // ---- the witness: how late a GPS solution is when it arrives ----
     //
     // sample_clock_gps_diff= is the only outside statement that the second the

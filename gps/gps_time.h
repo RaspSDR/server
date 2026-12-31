@@ -144,6 +144,31 @@ static inline double gps_sec_in_day(double unix_sec, int leap_sec) {
     return s - 86400.0 * floor(s / 86400.0);
 }
 
+// The UTC hour and minute a report's own seconds name, which is what the fixes
+// per minute and per hour and the az/el sample period are keyed by. Kept in
+// whole seconds of the Unix clock, because the DX schedule lookup and these
+// counters both want UTC time of day and nothing to do with the GPS timescale.
+//
+// 64-bit on purpose. These seconds are a Unix time, and a Unix time truncated
+// through an int is correct only until 2038-01-19 and undefined after it. The
+// failure is silent and it is not a date anyone is thinking about when the
+// arithmetic is written: the hour and minute become whatever a wrapped negative
+// number divided by 3600 is, so the counters stop rolling over and the satellite
+// readings stop being cleared as the periods change.
+static inline bool gps_utc_time_of_day(double unix_sec, int* hour, int* minute) {
+    // not a fix time at all, or a number too large to be a date: the same
+    // rejection the other helpers apply, so a zeroed or absurd fix cannot key a
+    // sample period either
+    if (!(unix_sec >= GPS_UNIX_EPOCH && unix_sec < 1e15) || hour == NULL || minute == NULL)
+        return false;
+
+    s64_t sec = (s64_t)unix_sec;
+
+    *hour = (int)((sec / 3600) % 24);
+    *minute = (int)((sec / 60) % 60);
+    return true;
+}
+
 // ---- the 1PPS edge as the kernel timestamped it ----
 //
 // The receiver's own 1PPS goes to the PPS subsystem, which stamps every edge

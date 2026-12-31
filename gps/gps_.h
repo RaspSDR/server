@@ -176,6 +176,22 @@ static inline bool gps_azel_row_valid(int row, int n) {
     return row >= 0 && row < n;
 }
 
+// Which bit of the shadow map an elevation lights. gps_t::shadow_map is one u4_t
+// per azimuth degree, and elevation 0..90 is quantized onto its 32 bits, so a
+// satellite at the zenith lights bit 31 -- the sign bit of int. `1 << 31` is
+// undefined for a signed shift, and nothing in the build says so: measured here,
+// clang and gcc are both silent with -Wall -Wextra -Wconversion, and clang's
+// -fsanitize=undefined,shift does not flag it either. The value the codegen
+// happened to produce (-2147483648 as int, 0x80000000 once widened) is all that
+// kept the top of the sky drawn, so the literal has to be unsigned for that to be
+// a rule rather than luck.
+//
+// The caller bounds el (gps.cpp skips el <= 0 || el > 90 first) and the shift
+// would be undefined again at 32 or more, so that bound is part of the contract.
+static inline u4_t gps_shadow_bit(int el) {
+    return 1u << (int)round(el / 90.0 * 31.0);
+}
+
 //////////////////////////////////////////////////////////////
 // User interface
 

@@ -546,7 +546,7 @@ static void gps_callback(struct gps_data_t* gpsdata) {
             if (az < 0 || az >= 360 || el <= 0 || el > 90)
                 continue;
 
-            gps.shadow_map[az] |= (1 << int(std::round(el / 90.0 * 31.0)));
+            gps.shadow_map[az] |= gps_shadow_bit(el);
 
             // special treatment for QZS_3
             SATELLITE* s = &Sats[sat];

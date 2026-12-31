@@ -123,6 +123,33 @@ int main() {
     REQUIRE(gps_azel_row_valid(AZEL_NSAMP - 1, AZEL_NSAMP));
     REQUIRE(!gps_azel_row_valid(AZEL_NSAMP, AZEL_NSAMP));
 
+    // The shadow map is one u4_t per azimuth degree with elevation 0..90 spread
+    // over its 32 bits, and it is published with %u and drawn by the GPS page
+    // (ui/admin.cpp, web/kiwi/admin.js, which loops n < 32 with b <<= 1). The
+    // zenith therefore needs bit 31, and the shift that used to compute it was
+    // `1 << 31` on a signed int: undefined, silently, on every compiler here.
+    // Pinning the ends of the range is what makes the top of the sky required.
+    REQUIRE(gps_shadow_bit(1) == 0x00000001u);
+    REQUIRE(gps_shadow_bit(90) == 0x80000000u);
+
+    // every elevation in the range the caller allows lights exactly one bit, and
+    // the whole sky still fits in the published word
+    u4_t all = 0;
+    int prev = -1;
+    for (int el = 1; el <= 90; el++) {
+        u4_t bit = gps_shadow_bit(el);
+        REQUIRE(bit != 0);
+        REQUIRE((bit & (bit - 1)) == 0);    // one bit, not a widened negative
+        int idx = 0;
+        for (u4_t b = bit; b > 1; b >>= 1)
+            idx++;
+        REQUIRE(idx >= 0 && idx <= 31);
+        REQUIRE(idx >= prev);               // higher elevation, higher bit
+        prev = idx;
+        all |= bit;
+    }
+    REQUIRE(all == 0xffffffffu);            // 32 levels, none of them lost
+
     // the columns are as wide as the slot table, so one n is right for both
     REQUIRE(MAX_SATS == (int)(sizeof(((gps_t*)NULL)->az[0]) / sizeof(int)));
 

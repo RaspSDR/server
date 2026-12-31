@@ -151,20 +151,6 @@ static double rc_normal(double phi) {
     return a / std::sqrt(1.0 - e2 * sp * sp);
 }
 
-static int find_sat(sat_e type, int prn) {
-    int i;
-    for (i = 0; i < MAX_SATS && Sats[i].prn != -1; i++) {
-        if (Sats[i].prn == prn && Sats[i].type == type)
-            return i;
-    }
-
-    Sats[i].prn = prn;
-    Sats[i].type = type;
-    snprintf(Sats[i].prn_s, sizeof(Sats[i].prn_s), "%c%d", sat_s[type], prn);
-
-    return i;
-}
-
 // LLH -> XYZ  (LLH = LonLatAlt)
 static void LLH2XYZ(double lat, double lon, double alt, double* x, double* y) {
     double const cp = std::cos(lon), sp = std::sin(lon);
@@ -512,13 +498,28 @@ static void gps_callback(struct gps_data_t* gpsdata) {
         memset(gps.ch, 0, sizeof(gps.ch));
         int i;
         for (i = 0; i < gps_handle.satellites_visible && i < GPS_MAX_CHANS; i++) {
-            int sat = find_sat((sat_e)gps_handle.skyview[i].gnssid, gps_handle.skyview[i].PRN);
+            // The constellation id is passed as the integer the report carries:
+            // the numbering gpsd documents for it covers one constellation more
+            // than this tree has letters for, and its header warns that other
+            // receivers use different mappings, so it is named only if it is one
+            // sat_s() has an entry for.
+            int sat = gps_sat_claim(Sats, MAX_SATS, gps_handle.skyview[i].gnssid, gps_handle.skyview[i].PRN);
             gps.ch[i].snr = gps_handle.skyview[i].ss;
             gps.ch[i].sat = sat;
             gps.ch[i].el = gps_handle.skyview[i].elevation;
             gps.ch[i].az = gps_handle.skyview[i].azimuth;
 
             gps.ch[i].has_soln = gps_handle.skyview[i].used;
+
+            // The tables the rest of this writes into are indexed by the slot
+            // and by the minute of the last timed solution, and either index can
+            // mean "there is nothing to index": the table was full, the
+            // constellation cannot be named, or no report with a time in it has
+            // arrived yet. Both answers are -1, which is one before the start of
+            // an array that is still mapped and still writable.
+            if (!gps_sat_index_valid(sat, MAX_SATS) ||
+                !gps_azel_row_valid(gps.last_samp, AZEL_NSAMP))
+                continue;
 
             // already have az/el for this sat in this sample period?
             if (gps.el[gps.last_samp][sat])

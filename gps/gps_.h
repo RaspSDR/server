@@ -28,6 +28,7 @@
 
 #include <inttypes.h>
 #include <math.h>
+#include <stdio.h>
 
 // select debugging
 //#define TEST_VECTOR
@@ -79,6 +80,101 @@ typedef struct {
 extern SATELLITE Sats[];
 
 #define MAX_SATS 156
+
+// A slot of the table that names no satellite yet. It is what the 0xff memset
+// gps.cpp does at startup leaves behind (-1 for an int), and the table has no
+// other empty marker.
+#define SAT_SLOT_FREE -1
+
+// The number of constellations the naming table above covers. gpsd's satellite
+// reports carry a constellation id of their own, whose published encoding runs
+// past this: the u-blox numbering it mostly uses has room for NavIC/IRNSS, and
+// its own header says other receivers use different mappings.
+#define SAT_TYPE_COUNT ((int)(sizeof(sat_s) / sizeof(sat_s[0])))
+
+// Whether a constellation id names one of the constellations above, i.e. one this
+// tree has a letter and a PRN base for. See SAT_TYPE_COUNT for why the id from a
+// satellite report has to be asked rather than assumed.
+static inline bool gps_sat_type_valid(int type, int n) {
+    return type >= 0 && type < n;
+}
+
+// The slot of a satellite table that names this satellite: the existing one if
+// the table already has it, otherwise the first free one (which the caller
+// claims by writing it). Neither, when the table is full.
+//
+// Returning -1 rather than one-past-the-end is the point. The value comes back
+// as the index of this table again, and as the column of the per-satellite az/el
+// tables of gps_t, so an out-of-range answer is not a miss but a write outside
+// all of them -- and one no caller could see, because a slot that far is still
+// readable memory.
+//
+// MAX_SATS is reachable in normal service. A slot is kept per constellation and
+// PRN and is never released, so what accumulates over a receiver's uptime is
+// every PRN it has ever reported in every constellation: the PRN ranges gpsd
+// documents for a u-blox-numbered skyview are 32 for GPS, 36 for Galileo, 37 for
+// BeiDou, 32 for GLONASS and up to 39 for SBAS, which is 176 before QZSS, IMES or
+// NavIC are counted.
+static inline int gps_sat_slot(SATELLITE* table, int n, sat_e type, int prn) {
+    int free_slot = SAT_SLOT_FREE;
+
+    for (int i = 0; i < n; i++) {
+        if (table[i].prn == prn && table[i].type == type)
+            return i;
+
+        if (free_slot == SAT_SLOT_FREE && table[i].prn == SAT_SLOT_FREE)
+            free_slot = i;
+    }
+
+    return free_slot;
+}
+
+// The slot of a satellite table that names this satellite, claiming and naming a
+// free one the first time it is seen. `type` is the constellation id from a
+// satellite report, kept as the integer it arrives as rather than cast to sat_e:
+// it is checked against the naming table before it is allowed to index it, and
+// SAT_SLOT_FREE is the answer for an id this tree has no name for as well as for
+// a table with nothing left.
+//
+// Both answers have to be refused rather than written: the index comes back as
+// the column of the az/el tables of gps_t as well, so a slot outside this table
+// is outside those too.
+static inline int gps_sat_claim(SATELLITE* table, int n, int type, int prn) {
+    if (!gps_sat_type_valid(type, SAT_TYPE_COUNT))
+        return SAT_SLOT_FREE;
+
+    int slot = gps_sat_slot(table, n, (sat_e)type, prn);
+    if (slot == SAT_SLOT_FREE)
+        return SAT_SLOT_FREE;
+
+    if (table[slot].prn == SAT_SLOT_FREE) {
+        table[slot].prn = prn;
+        table[slot].type = (sat_e)type;
+        snprintf(table[slot].prn_s, sizeof(table[slot].prn_s), "%c%d", sat_s[type], prn);
+    }
+
+    return slot;
+}
+
+// Whether an index from gps_sat_slot() may be used against the satellite tables.
+// The -1 says the table was full, and the channels report it as a satellite that
+// has no slot: gps_chan_t.sat is published to the admin page with this same
+// guard, because a channel naming nothing must not be rendered as if it named
+// something.
+static inline bool gps_sat_index_valid(int slot, int n) {
+    return slot >= 0 && slot < n;
+}
+
+// Whether the minute an az/el reading is filed under names a row of gps_t's
+// az/el tables. It is set from a timed solution (update_gps_info_before), so it
+// is still the -1 "not set yet" for every report that arrives before the first
+// one -- which is what an acquiring receiver sends, since a report with no fix
+// carries no time. az[-1] is not a row that does not exist: it is the last row of
+// the table that happens to sit in front of el[], so the reading is filed where
+// nothing reads it back and an earlier row is overwritten.
+static inline bool gps_azel_row_valid(int row, int n) {
+    return row >= 0 && row < n;
+}
 
 //////////////////////////////////////////////////////////////
 // User interface

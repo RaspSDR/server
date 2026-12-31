@@ -140,6 +140,16 @@ add_executable(test_gps_time
 target_include_directories(test_gps_time PRIVATE "${UPSTREAM_DIR}")
 add_test(NAME gps_time COMMAND test_gps_time)
 
+# The indices the satellite tables of gps.cpp hand out: a slot of Sats[], which
+# is also the column of gps_t's az/el tables, and the minute row those tables are
+# filed under. Both used to be handed out one before or past the end of the array
+# they index, and both are used again as indices by the caller.
+add_executable(test_gps_sat_table
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_gps_sat_table.cpp
+)
+target_include_directories(test_gps_sat_table PRIVATE ${KIWI_INCLUDE_DIRS})
+add_test(NAME gps_sat_table COMMAND test_gps_sat_table)
+
 add_executable(test_iq_stamp
     ${CMAKE_CURRENT_SOURCE_DIR}/test_iq_stamp.cpp
 )

@@ -224,6 +224,21 @@ static void update_gps_info_before(int samp_hour, int samp_min) {
 static void gps_link_task(void* param) {
     gps_link_init(&gps_link);
 
+    // The denominator of the byte rate published below. One read, from the file
+    // the image's gpsd start script sources; see GPS_LINK_RATE_FILE in
+    // gps/gps_link.h for why the service order makes one read enough, and why a
+    // rate published without a baud invites a reader to assume 9600 -- which is
+    // exactly the assumption that made a 446 B/s link look half-saturated on a
+    // receiver that had been moved to 115200.
+    kstr_t* rate_file = read_file_string_reply(GPS_LINK_RATE_FILE);
+    int baud = gps_link_parse_baud(rate_file != NULL ? kstr_sp(rate_file) : NULL);
+    if (rate_file != NULL)
+        kstr_free(rate_file);
+
+    lock_enter(&gps_lock);
+    gps_link.baud = baud;
+    lock_leave(&gps_lock);
+
     double prev_ms = (double)timer_ms();
     const char* prev_state = NULL;
 
@@ -255,6 +270,8 @@ static void gps_link_task(void* param) {
             printf("GPS: serial link on ttyPS1 is %s", state);
             if (gps_link.rx_rate >= 0.0)
                 printf(" (%.0f B/s, %lld bytes received)", gps_link.rx_rate, gps_link.rx_bytes);
+            if (gps_link.baud > 0)
+                printf(" at %d baud", gps_link.baud);
             printf("\n");
             prev_state = state;
         }

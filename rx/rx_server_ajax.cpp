@@ -724,16 +724,29 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
         // without disturbing the port gpsd holds. The fields above describe what
         // the daemon reports, and "no solution" is consistent with a module that
         // is silent, a link that is too slow to carry its own sentences, a dead
-        // connector and a build with no receiver at all. These two say which:
-        // gps_link= is what the byte counter says, and gps_rx_rate= is the bytes/s
-        // the last interval measured (960 B/s is the whole of a 9600 8N1 port, so
-        // a rate at that ceiling is a saturated link rather than a fast one).
+        // connector and a build with no receiver at all. These three say which:
+        // gps_link= is what the byte counter says, gps_rx_rate= is the bytes/s
+        // the last interval measured, and gps_baud= is the speed that number has
+        // to be divided by (NMEA is 8N1, so a port carries baud/10 characters a
+        // second and a rate at that ceiling is a saturated link, not a fast one).
         gps_link_t link = gps_link_snapshot();
         char gps_rx_rate_str[32];
         if (link.rx_rate >= 0.0)
             snprintf(gps_rx_rate_str, sizeof(gps_rx_rate_str), "%.0f", link.rx_rate);
         else
             snprintf(gps_rx_rate_str, sizeof(gps_rx_rate_str), "none");
+
+        // The speed that rate is a fraction of, published beside it rather than
+        // left for the reader to assume. "none" means this image did not say,
+        // which has to stay distinguishable from a speed: assuming 9600 for a
+        // receiver moved to 115200 reads a 446 B/s link as 46 % of the port when
+        // it is 3 % of it, and the whole point of the byte rate is to say whether
+        // the link can carry what the module emits (TODO T37).
+        char gps_baud_str[32];
+        if (link.baud > 0)
+            snprintf(gps_baud_str, sizeof(gps_baud_str), "%d", link.baud);
+        else
+            snprintf(gps_baud_str, sizeof(gps_baud_str), "none");
 
         asprintf(&sb,
                  "status=%s\n%soffline=%s\n"
@@ -785,6 +798,7 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
                  // anything here.
                  "gps_link=%s\n"
                  "gps_rx_rate=%s\n"
+                 "gps_baud=%s\n"
                  "uptime=%d\n"
                  "gps_date=%d,%d\n"
                  "date=%s\n"
@@ -837,6 +851,7 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
                  sample_clock_reason_name(sample_clock_pps_state()),
                  gps_time_diff_str,
                  gps_link_state_name(&link), gps_rx_rate_str,
+                 gps_baud_str,
                  timer_sec(),
                  1, 1,
                  utc_ctime_r(buf),

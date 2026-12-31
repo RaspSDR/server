@@ -1115,12 +1115,21 @@ void c2s_admin(void* param) {
                 else
                     snprintf(gps_rx_rate_str, sizeof(gps_rx_rate_str), "null");
 
+                // Same as /status: the speed the byte rate is a fraction of, so
+                // the page can say how full the link is instead of letting the
+                // reader divide by the 9600 the image no longer necessarily uses.
+                char gps_baud_str[32];
+                if (link.baud > 0)
+                    snprintf(gps_baud_str, sizeof(gps_baud_str), "%d", link.baud);
+                else
+                    snprintf(gps_baud_str, sizeof(gps_baud_str), "null");
+
                 sb = kstr_asprintf(sb, ",\"acq\":%d,\"track\":%d,\"good\":%d,\"fixes\":%d,\"fixes_min\":%d,\"adc_clk\":%.6f,\"adc_corr\":%d,\"is_corr\":%d"
                                        ",\"sample_clock\":\"%s\",\"sample_clock_gps\":\"%s\",\"sample_clock_gps_diff\":%s"
-                                       ",\"gps_link\":\"%s\",\"gps_rx_rate\":%s}",
+                                       ",\"gps_link\":\"%s\",\"gps_rx_rate\":%s,\"gps_baud\":%s}",
                                    gps.acquiring ? 1 : 0, gps.tracking, gps.good, gps.fixes, gps.fixes_min, adc_clock_system() / 1e6, clk.adc_gps_clk_corrections, clk.is_corr ? 1 : 0,
                                    sample_clock_reason_name(sample_clock_state()), sample_clock_reason_name(sample_clock_pps_state()), gps_time_diff_str,
-                                   gps_link_state_name(&link), gps_rx_rate_str);
+                                   gps_link_state_name(&link), gps_rx_rate_str, gps_baud_str);
 
                 send_msg_encoded(conn, "MSG", "gps_update_cb", "%s", kstr_sp(sb));
                 kstr_free(sb);

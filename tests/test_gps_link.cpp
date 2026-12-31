@@ -22,6 +22,11 @@
  difference by the interval that actually passed rather than by an assumed
  second, re-baselining rather than reporting negative traffic when the counter
  goes backwards, and the four words the link can be in.
+
+ And the speed the link runs at, which is not a detail of the byte count but the
+number it divides by. The image puts the link at whatever speed the module was just
+heard at, so a reader holding only the bytes has to guess, and the guess it will
+make is 9600 -- the speed the image used to be fixed at.
 */
 
 #include "gps/gps_link.h"
@@ -40,6 +45,16 @@ static const char* ANSWERING =
     "serinfo:1.0 driver revision:\n"
     "0: uart:xuartps mmio:0xE0000000 irq:26 tx:209 rx:0 RTS|CTS|DTR|DSR|CD\n"
     "1: uart:xuartps mmio:0xE0001000 irq:27 tx:1590 rx:10190 RTS|CTS|DTR|DSR|CD\n";
+
+// /etc/conf.d/gpsd-rate exactly as the bench left it on 2026-12-31, after the
+// boot-time probe heard the module at 115200. The image's gpsd start script
+// sources this into -s, and the server reads the same file, so the published byte
+// rate and the published denominator cannot disagree.
+static const char* RATE_FILE =
+    "# written by gps-link-config.sh at boot; the rate below is the\n"
+    "# speed the receiver answered NMEA at, not a configured guess.\n"
+    "# reason: heard at 115200\n"
+    "GPSD_BAUD=115200\n";
 
 static void expect_state(const gps_link_t& link, const char* word) {
     // by value, not by pointer: the words go into /status and into the GPS page's
@@ -106,11 +121,62 @@ expect_counters("1: uart:xuartps tx:? rx:?\n", 1, 0, 0, 0);
 REQUIRE(gps_link_ceiling(9600) == 960.0);
 REQUIRE(gps_link_ceiling(115200) == 11520.0);
 
+// The A/B that made the denominator necessary, measured on the bench minutes
+// apart with the module emitting the same sentences: 2230 bytes in a 5 s window
+// with the module at 9600, 2286 with it at 115200, both 60 checksummed sentences.
+// One link and one load, read as 46 % of the first port and 3 % of the second.
+double loaded_9600 = 2230.0 / 5.0, loaded_115200 = 2286.0 / 5.0;
+REQUIRE(loaded_9600 / gps_link_ceiling(9600) > 0.45);
+REQUIRE(loaded_115200 / gps_link_ceiling(115200) < 0.04);
+
+// ------------------------------------------------------------ the denominator
+REQUIRE(gps_link_parse_baud(RATE_FILE) == 115200);
+REQUIRE(gps_link_parse_baud(NULL) == 0);
+REQUIRE(gps_link_parse_baud("") == 0);
+
+// a file with nothing usable in it is 0, which /status publishes as "none";
+// falling back to 9600 here would be the assumption this field exists to remove
+REQUIRE(gps_link_parse_baud("# nothing but the header\n") == 0);
+REQUIRE(gps_link_parse_baud("GPSD_OPTIONS=\"-p -n\"\n") == 0);
+
+// the header of that file names the key in prose, and /etc/conf.d/gpsd keeps a
+// GPSD_BAUD_DEFAULT: neither is the assignment, so only a line starting with the
+// key counts
+REQUIRE(gps_link_parse_baud("# GPSD_BAUD=4800\n") == 0);
+REQUIRE(gps_link_parse_baud("GPSD_BAUD_DEFAULT=9600\n") == 0);
+REQUIRE(gps_link_parse_baud("export GPSD_BAUD_DEFAULT=9600\n") == 0);
+
+// a value has to be a bare number in a serial-line range: something else means
+// this is not a speed to divide by
+REQUIRE(gps_link_parse_baud("GPSD_BAUD=\n") == 0);
+REQUIRE(gps_link_parse_baud("GPSD_BAUD=fast\n") == 0);
+REQUIRE(gps_link_parse_baud("GPSD_BAUD=9600 # the old default\n") == 0);
+REQUIRE(gps_link_parse_baud("GPSD_BAUD=9600extra\n") == 0);
+REQUIRE(gps_link_parse_baud("GPSD_BAUD=0\n") == 0);
+REQUIRE(gps_link_parse_baud("GPSD_BAUD=99\n") == 0);
+REQUIRE(gps_link_parse_baud("GPSD_BAUD=10000000\n") == 0);
+
+// hand-edited on the target, or copied off a Windows box: leading blanks and CRLF
+// still name the speed, and so does a last line with no newline
+REQUIRE(gps_link_parse_baud("   GPSD_BAUD=57600\n") == 57600);
+REQUIRE(gps_link_parse_baud("GPSD_BAUD=38400\r\n") == 38400);
+REQUIRE(gps_link_parse_baud("GPSD_BAUD=19200") == 19200);
+
 // ---------------------------------------------------------------- the tracker
 gps_link_t link;
 gps_link_init(&link);
 
+// the speed is not part of the counter's lifetime: it is read once, so a link that
+// cannot be observed still has one
+REQUIRE(link.baud == 0);
+link.baud = gps_link_parse_baud(RATE_FILE);
+gps_link_update(&link, 0, 69757, 1.0);
+gps_link_unseen(&link);
+expect_state(link, GPS_LINK_NO_COUNTER);
+REQUIRE(link.baud == 115200);
+
 // nothing has been read, which is not the same as nothing arriving
+gps_link_init(&link);
 REQUIRE(link.rx_bytes == -1 && link.rx_rate < 0.0);
 expect_state(link, GPS_LINK_NO_COUNTER);
 

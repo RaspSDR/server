@@ -2712,13 +2712,25 @@ function gps_iq_clock_html()
 	// What the GNSS uart counted, from the kernel rather than from the daemon. All
 	// of the above reports what the daemon knows, and "no solution" is just as
 	// consistent with a module that has stopped driving its TX line as with a link
-	// too slow to carry the sentences it does emit (960 B/s is the whole of a 9600
-	// 8N1 port). The byte rate is what separates them, and it is read without
-	// taking the port away from gpsd.
+	// too slow to carry the sentences it does emit. The byte rate is what
+	// separates them, and it is read without taking the port away from gpsd.
 	s += '&nbsp; &nbsp; ' + w3_span('w3-text-gray', 'GPS serial link') + ':';
 	var link = gps.gps_link;
-	var link_rate = (gps.gps_rx_rate === undefined || gps.gps_rx_rate === null) ?
-		'' : ' (' + gps.gps_rx_rate + ' B/s)';
+	var link_rate = '';
+	if (gps.gps_rx_rate !== undefined && gps.gps_rx_rate !== null) {
+		link_rate = ' (' + gps.gps_rx_rate + ' B/s';
+		// NMEA on this link is 8N1, so baud/10 characters a second is the whole
+		// of the port. The speed is published with the rate because the same
+		// number is a different verdict at different speeds -- the bench module
+		// emits 446 B/s either way, which is 46 % of a 9600 link and 3 % of an
+		// 115200 one -- and because the image now runs the link at whichever
+		// speed the module was heard at rather than at a configured 9600. When
+		// the image did not say, the bytes are shown without a percentage rather
+		// than against a guessed speed.
+		if (gps.gps_baud !== undefined && gps.gps_baud !== null && gps.gps_baud > 0)
+			link_rate += ' = ' + Math.round(gps.gps_rx_rate / (gps.gps_baud / 10) * 100) + ' % of ' + gps.gps_baud + ' baud';
+		link_rate += ')';
+	}
 	var link_cls = (link === 'active') ? 'w3-green' : ((link === 'measuring') ? 'w3-yellow' : 'w3-red');
 	s += (link === undefined || link === null) ? ' unknown' :
 		' ' + w3_span('w3-round-xlarge w3-padding-LR-6 ' + link_cls, link + link_rate);

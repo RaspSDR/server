@@ -177,6 +177,16 @@ if ! printf '%s\n' "$status_body" | grep -q '^gps_rx_rate=none$'; then
     exit 1
 fi
 
+# And no speed either. The harness has no /etc/conf.d/gpsd-rate in front of it, so
+# the number a byte rate would be divided by is unknown here; reporting 9600 would
+# be the assumption the field exists to make unnecessary.
+if ! printf '%s\n' "$status_body" | grep -q '^gps_baud=none$'; then
+    echo "/status names a line speed for a link it cannot see:"
+    printf '%s\n' "$status_body" | grep -E '^(gps_link|gps_rx_rate|gps_baud)='
+    tail -200 "$log_file"
+    exit 1
+fi
+
 if ! WEBSDR_HARNESS_URL="http://127.0.0.1:$port/" \
     WEBSDR_UPDATE_FIXTURE_URL="http://127.0.0.1:$fixture_port/" \
     WEBSDR_UPDATE_ROOT=$fixture_root \

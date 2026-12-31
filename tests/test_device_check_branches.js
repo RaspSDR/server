@@ -16,7 +16,7 @@ const assert = require('assert');
 
 // Loading the check must start nothing: it needs a receiver at the other end of the
 // URL, so it only runs when invoked directly.
-const { sampler_outcome, refusal_wording, link_verdict, link_saturation } = require('./receiver_device_check.js');
+const { sampler_outcome, refusal_wording, link_verdict, link_saturation, link_baud } = require('./receiver_device_check.js');
 
 // What web-888 actually answered on the bench, kept verbatim: the rules are only
 // worth pinning against the strings the server really sends.
@@ -157,6 +157,31 @@ const cases = {
         assert.strictEqual(link_saturation(0, 9600), 0);
         assert.strictEqual(link_saturation(null, 9600), null);
         assert.strictEqual(link_saturation(926, 0), null);
+    },
+
+    'the port fraction divides by the speed the receiver named': () => {
+        // The image puts the link at whatever speed it just heard the module
+        // answer at, so the denominator has to come from the receiver rather than
+        // from the check. The bench module emits about 446 B/s whichever speed it
+        // is set to: 46 % of a 9600 port, 3 % of an 115200 one.
+        assert.strictEqual(link_baud({ gps_baud: '115200' }, null), 115200);
+        assert.ok(Math.abs(link_saturation(446, link_baud({ gps_baud: '115200' }, null)) - 0.0387) < 0.001);
+        assert.ok(Math.abs(link_saturation(446, link_baud({ gps_baud: '9600' }, null)) - 0.4646) < 0.001);
+    },
+
+    'an unknown speed is never answered with 9600': () => {
+        // A receiver old enough to publish no gps_baud= leaves --gps_baud as the
+        // operator's way of saying it. With neither, no fraction is reported: 9600
+        // is a guess about hardware the check cannot see, and it was a wrong one
+        // the first week the boot-time probe shipped.
+        assert.strictEqual(link_baud({}, null), 0);
+        assert.strictEqual(link_baud({ gps_baud: 'none' }, null), 0);
+        assert.strictEqual(link_baud({ gps_baud: '' }, 'abc'), 0);
+        assert.strictEqual(link_baud(undefined, '115200'), 115200);
+        // the receiver's own answer wins over the operator's fallback, because it
+        // is read from the file the daemon was started from
+        assert.strictEqual(link_baud({ gps_baud: '115200' }, '9600'), 115200);
+        assert.strictEqual(link_saturation(446, link_baud({}, null)), null);
     },
 
 };

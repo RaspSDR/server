@@ -255,19 +255,35 @@ function link_verdict(link, rate) {
     return { ok: false, why: `gps_link="${link}" is not one of the four states` };
 }
 
+// Which speed to divide the byte rate by. The receiver's own `gps_baud=` wins:
+// the server reads it from the same file the image starts gpsd's `-s` from, so the
+// rate and its denominator cannot disagree. An explicit --gps_baud is the fallback
+// for a receiver too old to publish it. 0 means nobody measured it, and then
+// nothing is reported rather than 9600 being assumed: the bench module emits about
+// 446 B/s at any speed, which is 46 % of a 9600 port and 3 % of an 115200 one, and
+// those are opposite answers to the question T37 was asking.
+function link_baud(fields, override) {
+    const published = Number(fields === undefined || fields === null ? undefined : fields.gps_baud);
+    if (Number.isFinite(published) && published > 0)
+        return published;
+
+    const given = Number(override);
+    return (Number.isFinite(given) && given > 0) ? given : 0;
+}
+
 // How much of the port that rate is using. NMEA here is 8N1, ten bits per
-// character, so the whole of a 9600 link is 960 B/s: the saturated bench module
-// measured 926 B/s in the seconds after power-on, and a receiver at 115200 would
-// have to be emitting over 11 kB/s to read the same way. This is the number T37
-// has to be measured against; it is reported, not judged, because how much of the
-// port is too much depends on the sentences the receiver is configured to emit.
+// character, so a link carries baud/10 B/s at all: 926 B/s in the seconds after
+// power-on was 96 % of a 9600 port, and the same module at 115200 is 8 % of it.
+// This is the number T37 has to be measured against; it is reported, not judged,
+// because how much of the port is too much depends on the sentences the receiver
+// is configured to emit.
 function link_saturation(rate, baud) {
     if (!Number.isFinite(rate) || !(baud > 0))
         return null;
     return rate / (baud / 10);
 }
 
-module.exports = { sampler_outcome, refusal_wording, link_verdict, link_saturation };
+module.exports = { sampler_outcome, refusal_wording, link_verdict, link_saturation, link_baud };
 
 // A run needs a receiver on the other end of the URL, so only a direct
 // invocation starts one; tests/test_device_check_branches.js loads the file for
@@ -380,9 +396,11 @@ if (require.main === module)
     const verdict = link_verdict(link, fields.gps_rx_rate);
     check(verdict.ok, 'the GNSS serial link fields agree with each other',
         verdict.why + ` (gps_link=${link} gps_rx_rate=${fields.gps_rx_rate})`);
-    const used = link_saturation(linkRate, Number(arg('gps_baud', 9600)));
+    const baud = link_baud(fields, arg('gps_baud', null));
+    const used = link_saturation(linkRate, baud);
     console.log(`gps_link=${link} gps_rx_rate=${fields.gps_rx_rate}` +
-        (used === null ? '' : ` = ${(used * 100).toFixed(0)} % of a ${arg('gps_baud', 9600)} baud port`));
+        (used === null ? (baud > 0 ? '' : ' (no gps_baud=, so no port fraction)') :
+            ` = ${(used * 100).toFixed(0)} % of a ${baud} baud port`));
 
     const claimsLocked = sampleClock === 'locked';
 

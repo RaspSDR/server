@@ -1453,21 +1453,77 @@ function fetchJson(url) {
         // panel's connection, accept its CMD_ALL handshake and start shipping
         // stamped IQ to it. Run from the page, with the page's own dep (the real
         // XMLHttpRequest and WebSocket), against this receiver.
+        // What makes "the sampler gave its channel back" checkable is a baseline: the
+        // page is itself a connected client, so users= is not expected to reach zero,
+        // it is expected to come back to whatever it was. Taking that number once is
+        // the trap -- measured here, the page's own connection appeared 100 ms after
+        // the collection started, so a single read of 0 turned into 1 afterwards and
+        // looked like a channel the collector had leaked. Wait for two readings 10 s
+        // apart to agree before starting, and compare against that.
+        const usersRead = async () => Number(
+            (((await fetchAsset('/status')).body.toString().match(/^users=(\d+)$/m) || [])[1]));
+        let tdoaUsersBefore = await usersRead();
+        for (let waited = 0; waited < 60; waited += 10) {
+            await new Promise(r => setTimeout(r, 10000));
+            const again = await usersRead();
+            if (again === tdoaUsersBefore)
+                break;
+            tdoaUsersBefore = again;
+        }
+
         const tdoaCollect = await page.evaluate(async () => {
             const origin = window.location.protocol + '//' + window.location.host;
             const g = tdoa_group(tdoa_page_dep(), {});
             g.add(origin, { freq_khz: 7100, pwd: tdoa_session_pwd() });
-            const res = await tdoa_collect_run(g, { collect_s: 3, status_poll_s: 1 });
+            // No collect_s override: this is the window the operator gets (the panel's
+            // own 30 s default, tdoa_cfg in tdoa_collect.js), and shortening it here only
+            // buys a refusal. An axis is cut into intervals at the points where the
+            // reported solution age drops -- one interval per second of *signal* here --
+            // and tdoa_axis_accept() needs at least three of them (min_rate_intervals in
+            // tdoa_stamps.js). Measured: a collection that is too short for that is
+            // refused with "too few usable stamp intervals to measure the sample rate:
+            // N", and the fake receiver falls behind wall-clock time under load, so
+            // window seconds are not signal seconds. With three collectors on it at once
+            // the fake shipped 70 blocks (~3 s of signal) in a 12 s window, and one
+            // unexplained run of this test measured a single interval in 12 s at full
+            // rate. The stamps= field below is what makes either shape diagnosable.
+            const res = await tdoa_collect_run(g, { status_poll_s: 1 });
             const st = res.stations[0];
+            // res.stations[] is the report snapshot (st.info()), which carries no
+            // socket: asking it whether the connection was released answers "no"
+            // whatever happened, because ws is simply not one of its fields. The
+            // station object is what close() sets ws to null on.
+            const live = g.stations[0];
+            // What the stamps themselves say, so a refusal is debuggable from the
+            // failure line: "too few usable stamp intervals" without the anchor
+            // count, the rejected-block counts and the reported solution age is a
+            // number with no way to tell a stalled clock from a short collection.
+            const stream = live.stream();
             return {
                 accept: res.accept, axes: res.axes.length,
                 state: st.state, reason: st.reason, authed: st.authed, badp: st.badp,
                 packets: st.packets, bad: st.bad, bad_example: st.bad_example,
                 seq_lost: st.seq_lost, nominal_rate: st.nominal_rate,
-                axis: st.axis, released: st.ws === null
+                axis: st.axis, released: live.ws === null,
+                restarts: st.restarts, retunes: st.retunes, evicted: st.evicted,
+                overload: st.overload, ignored: st.ignored,
+                stamps: { intervals: stream.rate_intervals, anchors: stream.anchors,
+                          fake_anchors: stream.fake_anchors, solution_age: stream.solution_age,
+                          dropped: stream.dropped, fs: stream.fs,
+                          ages: live.blocks.slice(0, 120).map(b => b.last) }
             };
         });
-        const tdoaUsers = await fetchAsset('/status');
+
+        // The collector's own connection is closed by close() at the end of the run, but
+        // the server gives the channel back when it notices the socket close rather than
+        // when the client asks, so users= is read again until it is back on the baseline
+        // -- bounded, so a channel held by a sampler that stopped is still the failure it
+        // is meant to be.
+        let tdoaUsersAfter = await usersRead();
+        for (let waited = 0; waited < 60 && tdoaUsersAfter !== tdoaUsersBefore; waited += 5) {
+            await new Promise(r => setTimeout(r, 5000));
+            tdoaUsersAfter = await usersRead();
+        }
 
         await page.locator('#id-ext-controls-close').click();
         await page.waitForTimeout(100);
@@ -2913,14 +2969,14 @@ function fetchJson(url) {
         // panel's axis acceptance takes, and the channel is given back afterwards.
         // One receiver cannot be located, and the group verdict has to say so rather
         // than leave the operator with a number.
-        const tdoaUsersAfter = Number(((tdoaUsers.body.toString().match(/^users=(\d+)$/m) || [])[1]));
+
         if (!tdoaCollect.authed || tdoaCollect.badp !== 0 ||
             tdoaCollect.state !== 'streaming' || !(tdoaCollect.packets > 0) ||
             tdoaCollect.bad !== 0 || tdoaCollect.seq_lost !== 0 ||
             tdoaCollect.axes !== 1 || tdoaCollect.axis !== null ||
             !/fewer than three receivers/.test(tdoaCollect.accept || '') ||
-            !tdoaCollect.released || tdoaUsersAfter !== 0)
-            throw new Error(`the TDoA panel could not sample this receiver: ${JSON.stringify(tdoaCollect)} users_after=${tdoaUsersAfter}`);
+            !tdoaCollect.released || tdoaUsersAfter !== tdoaUsersBefore)
+            throw new Error(`the TDoA panel could not sample this receiver: ${JSON.stringify(tdoaCollect)} users_before=${tdoaUsersBefore} users_after=${tdoaUsersAfter}`);
         if (extensionFocus.closeSemantics.tagName !== 'BUTTON' ||
             extensionFocus.closeSemantics.tabIndex !== 0 ||
             !extensionFocus.closeSemantics.focused ||

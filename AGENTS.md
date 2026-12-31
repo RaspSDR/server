@@ -252,6 +252,14 @@ browser test counts that one message, reports `pageCloseRace` in its summary, an
 fails above four occurrences; every other page error is still fatal. Do not
 switch the count off: it is what shows the race is still its expected size.
 
+That test also reports `tdoaAxis`. The panel cuts its axis at the points where the
+IQ header's reported solution age drops, and that byte is a whole-second distance,
+so a receiver reading samples within a second of its PPS anchor reports 0 for every
+block and the collection is refused for having too few intervals, while one a second
+or two behind measures about 30 in the same window. The test asserts the stream and
+the rate the stamps measure either way, and requires the axis only when the stamps
+support it.
+
 CTest also runs the harness cases that need a browser page rather than a
 receiver connection: `native_mqtt`, `native_update` and `native_upload`. The
 last one drives the admin AJAX upload endpoints (`/PIX` for the station photo,

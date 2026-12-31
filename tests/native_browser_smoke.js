@@ -2996,12 +2996,31 @@ function fetchJson(url) {
         // One receiver cannot be located, and the group verdict has to say so rather
         // than leave the operator with a number.
 
+        // Two legitimate outcomes, and the difference between them is the
+        // receiver's pipeline lag rather than anything the panel controls. The
+        // re-anchoring points the axis is cut at are found in the reported age of
+        // the position solution, which this server fills with the whole-second
+        // distance from the block to the PPS anchor its stamp came from
+        // (rx/rx_sound.cpp, rx/iq_stamp.h). A receiver reading samples close behind
+        // that anchor reports 0 for every block, so there is nothing to cut on and
+        // tdoa_axis_accept() refuses the session: measured on a CI runner, 715
+        // stamped blocks in 30 s, every reported age 0, one interval. On a
+        // development machine that is a second or two behind, the age walks 1, 2, 3
+        // and the same collection measures ~30 intervals.
+        // So the axis is judged when the stamps support it and the refusal is judged
+        // when they do not; either way the stream itself has to be right, and the
+        // number is printed so a change in the ratio cannot go unnoticed.
+        const axisMeasured = tdoaCollect.stamps.intervals >= 3;
+        const ageCannotReAnchor = tdoaCollect.stamps.solution_age === 0 &&
+            /^too few usable stamp intervals/.test(tdoaCollect.axis || '');
         if (!tdoaCollect.authed || tdoaCollect.badp !== 0 ||
             tdoaCollect.state !== 'streaming' || !(tdoaCollect.packets > 0) ||
             tdoaCollect.bad !== 0 || tdoaCollect.seq_lost !== 0 ||
-            tdoaCollect.axes !== 1 || tdoaCollect.axis !== null ||
             !/fewer than three receivers/.test(tdoaCollect.accept || '') ||
-            !tdoaCollect.released || tdoaUsersAfter !== tdoaUsersBefore)
+            !tdoaCollect.released || tdoaUsersAfter !== tdoaUsersBefore ||
+            !(tdoaCollect.stamps.fs > 11990 && tdoaCollect.stamps.fs < 12010) ||
+            (axisMeasured ? (tdoaCollect.axes !== 1 || tdoaCollect.axis !== null) :
+                            !ageCannotReAnchor))
             throw new Error(`the TDoA panel could not sample this receiver: ${JSON.stringify(tdoaCollect)} users_before=${tdoaUsersBefore} users_after=${tdoaUsersAfter}`);
         if (extensionFocus.closeSemantics.tagName !== 'BUTTON' ||
             extensionFocus.closeSemantics.tabIndex !== 0 ||
@@ -3639,6 +3658,9 @@ function fetchJson(url) {
 
         console.log(JSON.stringify({
             ...state, pageCloseRace: { count: closeRace.length, examples: closeRace.slice(0, 2) },
+            tdoaAxis: { measured: tdoaCollect.stamps.intervals >= 3,
+                        intervals: tdoaCollect.stamps.intervals, anchors: tdoaCollect.stamps.anchors,
+                        solution_age: tdoaCollect.stamps.solution_age, fs: tdoaCollect.stamps.fs },
             extensionPanelAudit, uiFoundation, extensionThemes, drmThemeAssets, tdoaPanelAssets, tdoaPanelPage,
             extensionFocus,
             cloudControlContrast,

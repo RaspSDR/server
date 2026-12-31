@@ -16,7 +16,7 @@ const assert = require('assert');
 
 // Loading the check must start nothing: it needs a receiver at the other end of the
 // URL, so it only runs when invoked directly.
-const { sampler_outcome, refusal_wording } = require('./receiver_device_check.js');
+const { sampler_outcome, refusal_wording, link_verdict, link_saturation } = require('./receiver_device_check.js');
 
 // What web-888 actually answered on the bench, kept verbatim: the rules are only
 // worth pinning against the strings the server really sends.
@@ -96,6 +96,69 @@ const cases = {
         // reason while claiming a locked sample clock is a different bug entirely
         assert.strictEqual(refusal_wording({ state: 'refused', reason: 'the sound socket closed' }).ok, false);
     },
+    // ---- the GNSS serial link witness (gps/gps_link.h, published on /status)
+    //
+    // The bench has shown both halves of what this distinguishes, in successive
+    // boots: a port that counted rx:0 while the module sat dead, and a port at
+    // 926 of the 960 B/s a 9600 8N1 link can carry at all. Both arrive at a client
+    // as "no fix", and only the byte counter tells them apart.
+
+    'an active link has to name the bytes it counted': () => {
+        const v = link_verdict('active', '926');
+        assert.strictEqual(v.ok, true);
+        assert.match(v.why, /926 B\/s/);
+    },
+
+    'active beside a zero rate is a contradiction': () => {
+        // the word comes from the stall count and the number from the same
+        // counter; if they disagree, one of the two derivations is wrong
+        for (const rate of ['0', 'none', undefined, 'abc'])
+            assert.strictEqual(link_verdict('active', rate).ok, false, `active with rate ${rate}`);
+    },
+
+    'the dead bench module reads as silent with zero bytes': () => {
+        const v = link_verdict('silent', '0');
+        assert.strictEqual(v.ok, true);
+        assert.match(v.why, /not answering/);
+    },
+
+    'silent beside a non-zero rate is a contradiction': () => {
+        assert.strictEqual(link_verdict('silent', '417').ok, false);
+    },
+
+    'a quiet interval is not yet silence': () => {
+        // the word during the run of zero-byte intervals before the threshold is
+        // reached, and the rate that goes with it is 0 -- bytes arriving under
+        // "measuring" would mean the word and the counter disagree
+        assert.strictEqual(link_verdict('measuring', 'none').ok, true);
+        assert.strictEqual(link_verdict('measuring', '0').ok, true);
+        assert.strictEqual(link_verdict('measuring', '12').ok, false);
+    },
+
+    'a build with no uart carries no rate': () => {
+        // "no counter" must stay distinguishable from "silent": the native harness
+        // has no GNSS port in front of it, and reporting it as a dead module would
+        // send someone to check an antenna that is not connected to anything here
+        assert.strictEqual(link_verdict('no counter', 'none').ok, true);
+        assert.strictEqual(link_verdict('no counter', '0').ok, false);
+    },
+
+    'a missing field is not one of the four states': () => {
+        assert.strictEqual(link_verdict(undefined, 'none').ok, false);
+        assert.strictEqual(link_verdict('', 'none').ok, false);
+        assert.strictEqual(link_verdict('locked', '100').ok, false);
+    },
+
+    'the saturation the bench measured is 96 % of the port': () => {
+        // 10190 bytes in the ~11 s after power-on at 9600 (T37): 8N1 is ten bits a
+        // character, so the whole link is 960 B/s
+        assert.strictEqual(link_saturation(960, 9600), 1);
+        assert.ok(Math.abs(link_saturation(926, 9600) - 0.9646) < 0.001);
+        assert.strictEqual(link_saturation(0, 9600), 0);
+        assert.strictEqual(link_saturation(null, 9600), null);
+        assert.strictEqual(link_saturation(926, 0), null);
+    },
+
 };
 
 let failed = 0;

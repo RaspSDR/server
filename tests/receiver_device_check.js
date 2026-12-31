@@ -213,7 +213,61 @@ function refusal_wording(info, transport_reason) {
     };
 }
 
-module.exports = { sampler_outcome, refusal_wording };
+// What the two serial-link fields have to say together. gps_link= is the
+// kernel's count of bytes received on the GNSS uart (gps/gps_link.h), read
+// without taking the port from gpsd, and it is the only thing on /status that
+// separates a module that has stopped driving its TX line from a link too slow
+// to carry what the module emits -- both of which reach a client as "no fix".
+// The four words are exhaustive, and the byte rate that comes with each is not
+// free: it is the difference of one counter over a measured interval, so a word
+// that contradicts it is a bug in one of the two places that derive them.
+function link_verdict(link, rate) {
+    const number = (rate === undefined || rate === null || rate === 'none') ? null : Number(rate);
+
+    if (link === undefined || link === '')
+        return { ok: false, why: 'no gps_link= on /status' };
+
+    if (link === 'active')
+        return (Number.isFinite(number) && number > 0) ?
+            { ok: true, why: `the port is receiving ${number} B/s` } :
+            { ok: false, why: `"${link}" with gps_rx_rate="${rate}"` };
+
+    if (link === 'silent')
+        return (Number.isFinite(number) && number === 0) ?
+            { ok: true, why: 'the port counted no bytes: the module is not answering' } :
+            { ok: false, why: `"${link}" with gps_rx_rate="${rate}"` };
+
+    // neither dead nor demonstrated alive yet: the first interval has no
+    // difference to divide, and an interval that counted nothing has not run long
+    // enough to be called silent. Bytes arriving while it says this is the
+    // contradiction -- that is what "active" is for.
+    if (link === 'measuring')
+        return (number === null || (Number.isFinite(number) && number <= 0)) ?
+            { ok: true, why: number === null ? 'no interval measured yet' : `no bytes yet (${number} B/s)` } :
+            { ok: false, why: `"${link}" with gps_rx_rate="${rate}"` };
+
+    // a build with no uart in front of it cannot report a rate at all
+    if (link === 'no counter')
+        return (number === null) ?
+            { ok: true, why: `${link}` } :
+            { ok: false, why: `"${link}" with gps_rx_rate="${rate}"` };
+
+    return { ok: false, why: `gps_link="${link}" is not one of the four states` };
+}
+
+// How much of the port that rate is using. NMEA here is 8N1, ten bits per
+// character, so the whole of a 9600 link is 960 B/s: the saturated bench module
+// measured 926 B/s in the seconds after power-on, and a receiver at 115200 would
+// have to be emitting over 11 kB/s to read the same way. This is the number T37
+// has to be measured against; it is reported, not judged, because how much of the
+// port is too much depends on the sentences the receiver is configured to emit.
+function link_saturation(rate, baud) {
+    if (!Number.isFinite(rate) || !(baud > 0))
+        return null;
+    return rate / (baud / 10);
+}
+
+module.exports = { sampler_outcome, refusal_wording, link_verdict, link_saturation };
 
 // A run needs a receiver on the other end of the URL, so only a direct
 // invocation starts one; tests/test_device_check_branches.js loads the file for
@@ -315,6 +369,20 @@ if (require.main === module)
         'tdoa_ch agrees with the sample clock state',
         `sample_clock=${sampleClock} sample_clock_gps=${sampleClockGps} tdoa_ch=${fields.tdoa_ch}`);
     console.log(`tdoa_ch=${fields.tdoa_ch} with sample_clock=${sampleClock}`);
+
+    // The link under the receiver's answer to the daemon. Reported whatever it
+    // says, and failed only when the two fields contradict each other: a silent
+    // link is the bench's current state and a thing the operator has to be told,
+    // not a defect in the server, while "active" beside a zero rate can only be
+    // one of the two derivations being wrong.
+    const link = fields.gps_link;
+    const linkRate = (fields.gps_rx_rate === undefined || fields.gps_rx_rate === 'none') ? null : Number(fields.gps_rx_rate);
+    const verdict = link_verdict(link, fields.gps_rx_rate);
+    check(verdict.ok, 'the GNSS serial link fields agree with each other',
+        verdict.why + ` (gps_link=${link} gps_rx_rate=${fields.gps_rx_rate})`);
+    const used = link_saturation(linkRate, Number(arg('gps_baud', 9600)));
+    console.log(`gps_link=${link} gps_rx_rate=${fields.gps_rx_rate}` +
+        (used === null ? '' : ` = ${(used * 100).toFixed(0)} % of a ${arg('gps_baud', 9600)} baud port`));
 
     const claimsLocked = sampleClock === 'locked';
 

@@ -139,6 +139,27 @@ function tdoa_local_origin()
 	return window.location.protocol +'//'+ window.location.host;
 }
 
+// The password this page used to connect to its own receiver. The panel's
+// connection is a separate one -- it takes its own sound channel and authenticates
+// for itself -- so the receiver asks for the same credential again, and answers
+// "MSG badp=" with a refusal if it is not offered.
+//
+// Same sources, same order as the client itself (ext_hasCredential()/ext_valpwd()
+// in web/extensions/ext.js): the connection-type cookie holds what was sent, stored
+// percent-encoded, and the URL parameter is what a link to a password-protected
+// receiver carries. An open receiver has neither, and '' is what makes the
+// collector send "p=#".
+function tdoa_session_pwd()
+{
+	var c = (typeof readCookie == 'function')? readCookie('kiwi') : null;
+	if (c) {
+		var d = kiwi_decodeURIComponent('TDoA: kiwi cookie', c);
+		if (d !== null && d !== '')
+			return d;
+	}
+	return (typeof kiwi_url_param == 'function')? kiwi_url_param(['pwd', 'password'], '', '') : '';
+}
+
 function tdoa_field(path)
 {
 	var el = w3_el(path);
@@ -440,7 +461,8 @@ function tdoa_add_station_cb(path, cb_param, first)
 		freq_khz: tdoa_field('tdoa.input.khz'),
 		lat: tdoa_field('tdoa.input.lat'),
 		lon: tdoa_field('tdoa.input.lon'),
-		name: tdoa_field('tdoa.input.name')
+		name: tdoa_field('tdoa.input.name'),
+		pwd: tdoa_field('tdoa.input.pwd')
 	});
 
 	tdoa.note = row.error? (tdoa_esc(row.origin) +': '+ row.error) : '';
@@ -449,6 +471,9 @@ function tdoa_add_station_cb(path, cb_param, first)
 		tdoa_clear_field('tdoa.input.lat');
 		tdoa_clear_field('tdoa.input.lon');
 		tdoa_clear_field('tdoa.input.name');
+		// the password leaves the field as soon as the row exists: it is needed to
+		// connect, not to show, and a station list gets screenshotted
+		tdoa_clear_field('tdoa.input.pwd');
 	}
 	tdoa_render();
 }
@@ -472,7 +497,8 @@ function tdoa_add_local_cb(path, cb_param, first)
 		freq_khz: ext_get_freq_kHz(),
 		lat: (tdoa_is_num(lat)? lat : ''),
 		lon: (tdoa_is_num(lon)? lon : ''),
-		name: 'this receiver'
+		name: 'this receiver',
+		pwd: tdoa_session_pwd()
 	});
 	tdoa.note = row.error? (tdoa_esc(row.origin) +': '+ row.error) : '';
 	tdoa_render();
@@ -551,7 +577,8 @@ function tdoa_controls_setup()
 			freq_khz: ext_get_freq_kHz(),
 			lat: (tdoa_is_num(tdoa.local.lat)? tdoa.local.lat : ''),
 			lon: (tdoa_is_num(tdoa.local.lon)? tdoa.local.lon : ''),
-			name: 'this receiver'
+			name: 'this receiver',
+			pwd: tdoa_session_pwd()
 		});
 		if (tdoa.panel.rows[0].error)
 			tdoa.note = tdoa.panel.rows[0].error;
@@ -575,6 +602,7 @@ function tdoa_controls_setup()
 			w3_col_percent('w3-margin-T-4',
 				w3_input('', 'latitude', 'tdoa.input.lat', '', null, '47.123'), 16,
 				w3_input('', 'longitude', 'tdoa.input.lon', '', null, '8.123'), 16,
+				w3_input('', 'connection password', 'tdoa.input.pwd', '', null, 'only if it asks'), 14,
 				w3_div('',
 					w3_inline('',
 						w3_button('w3-padding-smaller w3-green', 'Add station', 'tdoa_add_station_cb'),

@@ -1448,6 +1448,27 @@ function fetchJson(url) {
             }), null);
             throw new Error(`the TDoA panel did not open: ${JSON.stringify(state)}\n` + error.message);
         }
+        // The refusal paths are covered above with a fake /status. What only a real
+        // server can answer is the acceptance: does this server authenticate the
+        // panel's connection, accept its CMD_ALL handshake and start shipping
+        // stamped IQ to it. Run from the page, with the page's own dep (the real
+        // XMLHttpRequest and WebSocket), against this receiver.
+        const tdoaCollect = await page.evaluate(async () => {
+            const origin = window.location.protocol + '//' + window.location.host;
+            const g = tdoa_group(tdoa_page_dep(), {});
+            g.add(origin, { freq_khz: 7100, pwd: tdoa_session_pwd() });
+            const res = await tdoa_collect_run(g, { collect_s: 3, status_poll_s: 1 });
+            const st = res.stations[0];
+            return {
+                accept: res.accept, axes: res.axes.length,
+                state: st.state, reason: st.reason, authed: st.authed, badp: st.badp,
+                packets: st.packets, bad: st.bad, bad_example: st.bad_example,
+                seq_lost: st.seq_lost, nominal_rate: st.nominal_rate,
+                axis: st.axis, released: st.ws === null
+            };
+        });
+        const tdoaUsers = await fetchAsset('/status');
+
         await page.locator('#id-ext-controls-close').click();
         await page.waitForTimeout(100);
 
@@ -2886,6 +2907,20 @@ function fetchJson(url) {
             !/fix the rows first|at least 3 receivers/.test(tdoaPanelPage.start_refuse || '') ||
             tdoaPanelPage.streams_open !== 0)
             throw new Error(`invalid TDoA panel page: ${JSON.stringify(tdoaPanelPage)}`);
+        // The acceptance side, against this server: the panel's connection is
+        // authenticated (badp=0 is the receiver's own answer, not the client's hope),
+        // its handshake starts the data pump, the IQ arrives stamped in a form the
+        // panel's axis acceptance takes, and the channel is given back afterwards.
+        // One receiver cannot be located, and the group verdict has to say so rather
+        // than leave the operator with a number.
+        const tdoaUsersAfter = Number(((tdoaUsers.body.toString().match(/^users=(\d+)$/m) || [])[1]));
+        if (!tdoaCollect.authed || tdoaCollect.badp !== 0 ||
+            tdoaCollect.state !== 'streaming' || !(tdoaCollect.packets > 0) ||
+            tdoaCollect.bad !== 0 || tdoaCollect.seq_lost !== 0 ||
+            tdoaCollect.axes !== 1 || tdoaCollect.axis !== null ||
+            !/fewer than three receivers/.test(tdoaCollect.accept || '') ||
+            !tdoaCollect.released || tdoaUsersAfter !== 0)
+            throw new Error(`the TDoA panel could not sample this receiver: ${JSON.stringify(tdoaCollect)} users_after=${tdoaUsersAfter}`);
         if (extensionFocus.closeSemantics.tagName !== 'BUTTON' ||
             extensionFocus.closeSemantics.tabIndex !== 0 ||
             !extensionFocus.closeSemantics.focused ||

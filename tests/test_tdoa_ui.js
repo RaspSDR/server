@@ -27,8 +27,9 @@ function test(name, fn) { cases.push([name, fn]); }
 
 // ---- the page the panel thinks it is running in ----
 
-function page(cfg_in) {
+function page(cfg_in, creds) {
     const els = new Map();
+    const page_state = Object.assign({ cookies: {}, url_params: {} }, creds || {});
     const cfg = Object.assign({}, cfg_in);       // the admin config the page was given
     const log = { js_load: [], panel_shown: [], controls_wh: [], ext_switch: [], console: [], config: [] };
 
@@ -92,6 +93,14 @@ function page(cfg_in) {
         ext_set_controls_width_height: (w, h) => log.controls_wh.push([w, h]),
         ext_get_freq_kHz: () => 7750,
 
+        // web/kiwi/kiwi_util.js: the connection password a page was given is kept in
+        // a cookie named after the connection type, percent-encoded, and a URL
+        // parameter is what a link to a password-protected receiver carries. Overridable
+        // per case because which of the two is present is what decides the answer.
+        readCookie: name => (page_state.cookies[name] === undefined ? null : page_state.cookies[name]),
+        kiwi_url_param: (names, dflt) => (page_state.url_params[names[0]] === undefined ? dflt : page_state.url_params[names[0]]),
+        kiwi_decodeURIComponent: (id, uri) => { try { return decodeURIComponent(uri); } catch (ex) { return null; } },
+
         // the admin half: web/admin.html loads the same file and asks it for
         // TDoA_config_html() (extint_list_js/extint_load_extension_configs in
         // extensions/ext.cpp). ext_config_html() is what turns the answer into a
@@ -139,6 +148,62 @@ function open_panel(p, description) {
         p.__msg('EXT ' + description);
     p.__msg('EXT ready');
 }
+
+// ---- the connection password ----
+
+test('the panel offers this receiver the credential the page already used', () => {
+    // the panel's connection is its own: it takes a sound channel and authenticates
+    // for itself, so "but the page is connected" is not an answer to badp=
+    const p = page({}, { cookies: { kiwi: 'p%26ss%20w%23rd' } });
+    p.TDoA_main();
+    assert.strictEqual(p.tdoa_session_pwd(), 'p&ss w#rd');
+
+    // the row for this receiver carries it
+    const p2 = page({}, { cookies: { kiwi: 'sekret' } });
+    p2.TDoA_main();
+    open_panel(p2, 'TDoA ext_description');
+    const rows = p2.tdoa.panel.rows;
+    assert.strictEqual(rows.length, 1);
+    assert.strictEqual(rows[0].pwd, 'sekret');
+});
+
+test('a password carried in the URL is used when there is no cookie', () => {
+    const p = page({}, { url_params: { pwd: 'from-the-link' } });
+    p.TDoA_main();
+    assert.strictEqual(p.tdoa_session_pwd(), 'from-the-link');
+
+    // and neither, for an open receiver: '' is what makes the collector send "p=#",
+    // which is what the browser client itself sends
+    const open = page();
+    open.TDoA_main();
+    assert.strictEqual(open.tdoa_session_pwd(), '');
+});
+
+test('a typed station password reaches the row, leaves the field and is never drawn', () => {
+    const p = page();
+    p.TDoA_main();
+    open_panel(p, 'TDoA ext_description');
+
+    p.__set('tdoa.input.origin', 'http://other:8073');
+    p.__set('tdoa.input.khz', '7750');
+    p.__set('tdoa.input.lat', '47.1');
+    p.__set('tdoa.input.lon', '8.1');
+    p.__set('tdoa.input.pwd', 'sekret');
+    p.tdoa_add_station_cb();
+
+    const row = p.tdoa.panel.rows.find(r => r.origin === 'http://other:8073');
+    assert.ok(row, JSON.stringify(p.tdoa.panel.rows));
+    assert.strictEqual(row.pwd, 'sekret');
+    assert.strictEqual(row.error, null);
+
+    // the field is emptied: a station list is shown to other people, and a
+    // screenshot of the controls should not carry someone's receiver password
+    assert.strictEqual(p.__field('id-tdoa.input.pwd'), '');
+
+    const drawn = p.__html('id-tdoa-rows-body') + p.__html('id-tdoa-note') +
+        p.tdoa_rows_html(p.tdoa.panel.rows);
+    assert.ok(!drawn.includes('sekret'), 'the password was rendered: ' + drawn);
+});
 
 // ---- the server -> client half ----
 

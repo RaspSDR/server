@@ -229,7 +229,8 @@ function scenario(stations, opts) {
         // group check needs: tdoa_group_accept refuses a group whose receivers have
         // less than 10 s in common, so a shorter fake session is a refusal rather
         // than a measurement
-        waves[s.origin] = { t0, delay: s.delay, blocks: o.blocks || 240,
+        if (o.pwd && o.pwd[s.origin]) s.pwd = o.pwd[s.origin];
+        waves[s.origin] = { t0, delay: s.delay, blocks: o.blocks || 240, badp: o.badp && o.badp[s.origin],
                             rate: (o.rate && o.rate[s.origin]) || 12000,
                             silent_from: o.silent_from && o.silent_from[s.origin],
                             last_fixed: o.last_fixed && o.last_fixed[s.origin] };
@@ -237,7 +238,7 @@ function scenario(stations, opts) {
     const dep = make_dep(status, waves);
     if (o.now_ms !== undefined) dep.t = o.now_ms;
     const p = ctx.tdoa_panel_new(dep, o.cfg);
-    for (const s of stations) p.add({ origin: s.origin, freq_khz: s.freq_khz, lat: s.lat, lon: s.lon });
+    for (const s of stations) p.add({ origin: s.origin, freq_khz: s.freq_khz, lat: s.lat, lon: s.lon, pwd: s.pwd });
     return { dep, p, stations };
 }
 
@@ -357,6 +358,40 @@ test('a second start while one is running is refused', async () => {
     const rep = await started;
     assert.ok(rep.ok, rep.reason);
     assert.notStrictEqual(sc.p.can_start(), 'a collection is already running');
+});
+
+// ---------------------------------------------------------------- the password
+
+test('a station whose receiver wants a password is offered one', async () => {
+    const trio_ = trio();
+    const sc = scenario(trio_, { pwd: { [trio_[0].origin]: 'p&ss w#rd' } });
+    const rep = await run(sc);
+    assert.ok(rep.ok, rep.reason);
+
+    const ws = sc.dep.sockets.find(w => /a:8073/.test(w.url));
+    // first out, and encoded: the server sscanf()s the field and URL-decodes it, so
+    // an unencoded space or '&' would end the command before the password did
+    assert.strictEqual(ws.sent[0], 'SET auth t=kiwi p=p%26ss%20w%23rd', ws.sent.join('\n'));
+    const other = sc.dep.sockets.find(w => /b:8073/.test(w.url));
+    assert.strictEqual(other.sent[0], 'SET auth t=kiwi p=#', 'a row without one sends the open-receiver form');
+});
+
+test('a password the receiver refuses is reported without repeating it', async () => {
+    const trio_ = trio();
+    const asked = trio_[1].origin;
+    const sc = scenario(trio_, { pwd: { [asked]: 'sekret' }, badp: { [asked]: 4 } });
+    const rep = await run(sc);
+    assert.strictEqual(rep.ok, false);
+    const by = {};
+    for (const st of rep.stations) by[st.origin] = st;
+    assert.strictEqual(by[asked].state, 'refused');
+    assert.match(by[asked].reason, /no admin password set/);
+    assert.ok(!JSON.stringify(rep).includes('sekret'), 'the report carries the password');
+
+    // and it is not in the row list the operator shares either: the row holds it to
+    // connect with, and the panel's own rendering (tests/test_tdoa_ui.js) draws none
+    // of the pwd field
+    assert.strictEqual(sc.p.rows.find(r => r.origin === asked).pwd, 'sekret');
 });
 
 // ---------------------------------------------------------------- the week scale

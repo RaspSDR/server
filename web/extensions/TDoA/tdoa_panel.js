@@ -130,6 +130,10 @@ function tdoa_row_norm(fields, cfg)
 		origin: (typeof f.origin == 'string')? f.origin.replace(/^\s+|\s+$/g, '') : f.origin,
 		name: (typeof f.name == 'string' && f.name.replace(/^\s+|\s+$/g, '') !== '')?
 		      f.name.replace(/^\s+|\s+$/g, '') : null,
+		// the connection password for that receiver, if it asks for one. Kept in the
+		// row so a collection can offer it, and rendered nowhere: a station list is
+		// something an operator shows other people.
+		pwd: (typeof f.pwd == 'string' && f.pwd !== '')? f.pwd : null,
 		freq_khz: isFinite(freq)? freq : null,
 		lat: isFinite(lat)? lat : null,
 		lon: isFinite(lon)? lon : null
@@ -340,7 +344,8 @@ function tdoa_panel_new(dep, cfg)
 		var g = tdoa_group(dep, p.cfg);
 		var v = p.valid();
 		for (var i = 0; i < v.length; i++) {
-			g.add(v[i].origin, { freq_khz: v[i].freq_khz, name: v[i].name || v[i].origin });
+			g.add(v[i].origin, { freq_khz: v[i].freq_khz, name: v[i].name || v[i].origin,
+			                     pwd: v[i].pwd || undefined });
 		}
 		p.group = g;
 		p.running = true;

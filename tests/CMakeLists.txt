@@ -315,6 +315,25 @@ set_tests_properties(js_test_tdoa_reference_iq PROPERTIES
     SKIP_REGULAR_EXPRESSION "SKIP:")
 endif()
 
+# tests/test_gps_link_config.js runs tools/gps-link-config.sh, the program that
+# puts the GNSS receiver and the PS uart on the same line speed, against
+# tests/fake_atgm336h.py: a pty model of the CASIC module on /dev/ttyPS1 that
+# knows the $PCAS01 baud enum, the $PCAS03 sentence mask, the byte budget of the
+# speed it is set to, and that its speed setting is volatile. The bench receiver
+# has driven no bytes at all since the 2026-12-31 session, so the model is what
+# pins the order of the change -- discover, move the receiver before the uart,
+# verify by listening again, roll back, and write down the speed that was last
+# heard. It needs python3 with pty/termios and reports SKIP without them.
+if(NODE_COMMAND)
+add_test(
+    NAME js_test_gps_link_config
+    COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/test_gps_link_config.js
+)
+set_tests_properties(js_test_gps_link_config PROPERTIES
+    WORKING_DIRECTORY "${UPSTREAM_DIR}"
+    SKIP_REGULAR_EXPRESSION "SKIP:")
+endif()
+
 # The device check drives a physical receiver, so it is not part of the default
 # suite: CI has nothing on the other end of the URL. Configure with
 # -DKIWI_DEVICE_TESTS=ON and it joins the run, reachable as `ctest -L device`.

@@ -28,6 +28,7 @@ Boston, MA  02110-1301, USA.
 #include "web.h"
 #include "clk.h"
 #include "gps_.h"
+#include "gps_link.h"
 #include "peri.h"
 #include "cfg.h"
 #include "coroutines.h"
@@ -719,6 +720,20 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
         else
             snprintf(gps_time_diff_str, sizeof(gps_time_diff_str), "none");
 
+        // What the GNSS uart has actually heard, counted by the kernel and read
+        // without disturbing the port gpsd holds. The fields above describe what
+        // the daemon reports, and "no solution" is consistent with a module that
+        // is silent, a link that is too slow to carry its own sentences, a dead
+        // connector and a build with no receiver at all. These two say which:
+        // gps_link= is what the byte counter says, and gps_rx_rate= is the bytes/s
+        // the last interval measured (960 B/s is the whole of a 9600 8N1 port, so
+        // a rate at that ceiling is a saturated link rather than a fast one).
+        char gps_rx_rate_str[32];
+        if (gps_link.rx_rate >= 0.0)
+            snprintf(gps_rx_rate_str, sizeof(gps_rx_rate_str), "%.0f", gps_link.rx_rate);
+        else
+            snprintf(gps_rx_rate_str, sizeof(gps_rx_rate_str), "none");
+
         asprintf(&sb,
                  "status=%s\n%soffline=%s\n"
                  "name=%s\nsdr_hw=KiwiSDR v%d.%d%s%s%s%s%s%s%s%s ⁣\n"
@@ -762,6 +777,13 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
                  // timed solution, no edge naming the grid, or the last solution
                  // is too old to describe the link.
                  "sample_clock_gps_diff=%s\n"
+                 // The serial link under the daemon's answer. "no counter" is not
+                 // "silent": it says this build cannot see a uart at all, which is
+                 // what the native harness reports, and reading it as "no bytes"
+                 // would send someone to check an antenna that is not wired to
+                 // anything here.
+                 "gps_link=%s\n"
+                 "gps_rx_rate=%s\n"
                  "uptime=%d\n"
                  "gps_date=%d,%d\n"
                  "date=%s\n"
@@ -813,6 +835,7 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
                  sample_clock_reason_name(sample_clock_state()),
                  sample_clock_reason_name(sample_clock_pps_state()),
                  gps_time_diff_str,
+                 gps_link_state_name(&gps_link), gps_rx_rate_str,
                  timer_sec(),
                  1, 1,
                  utc_ctime_r(buf),

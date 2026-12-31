@@ -7,6 +7,8 @@
 #include "clk.h"
 #include "sample_clock.h"
 #include "gps_time.h"
+#include "gps_link.h"
+#include "non_block.h"
 
 #include <gps.h>
 #include <math.h>
@@ -15,6 +17,7 @@
 
 gps_t gps;
 lock_t gps_lock;
+gps_link_t gps_link;
 SATELLITE Sats[MAX_SATS];
 
 extern int Sats_num;
@@ -27,6 +30,7 @@ static struct gps_data_t gps_handle;
 
 static void gps_task(void* param);
 static void pps_task(void* param);
+static void gps_link_task(void* param);
 
 // A witness is a statement about the link as it was when the report arrived.
 // Once nothing has arrived for this many seconds it describes a link that is no
@@ -71,6 +75,11 @@ static void gps_connect() {
 static void gps_state_init() {
     gps.start = timer_ms();
 
+    // The serial link is unobserved until a task has read the port's counters.
+    // "no counter" is what that has to read as, and not "silent": see
+    // gps/gps_link.h for the difference the published words have to keep.
+    gps_link_init(&gps_link);
+
     // no solution reported yet -- 0.0 would be a valid one, at the start of the
     // GPS week
     gps.StatWeekSec = -1.0;
@@ -94,6 +103,12 @@ static void gps_state_init() {
 // still says so.
 void gps_pps_main() {
     gps_state_init();
+
+    // No serial witness here on purpose. This is the native-harness entry point,
+    // and the fake hardware has no GNSS uart: reading the host's /proc would
+    // report some unrelated port as the receiver's link, or nothing at all, and
+    // either answer would be a claim about hardware this build does not have.
+    // gps_state_init() leaves it at "no counter", which is the truth.
     CreateTaskF(pps_task, 0, GPS_PRIORITY, CTF_NO_LOG);
 }
 
@@ -102,6 +117,7 @@ void gps_main(int argc, char* argv[]) {
 
     // create a task to pull gps
     CreateTaskF(gps_task, 0, GPS_PRIORITY, CTF_NO_LOG);
+    CreateTaskF(gps_link_task, 0, GPS_PRIORITY, CTF_NO_LOG);
     CreateTaskF(pps_task, 0, GPS_PRIORITY, CTF_NO_LOG);
 }
 
@@ -188,6 +204,60 @@ static void update_gps_info_before(int samp_hour, int samp_min) {
         }
 
         gps.last_samp = samp_min;
+    }
+}
+
+// What the GNSS serial link is doing, read from the kernel's own count of the
+// uart rather than from anything the receiver was asked.
+//
+// It has its own task because the two other GPS tasks are each gated on something
+// arriving: gps_task() spends its life inside gps_mainloop() waiting for a report
+// and retries the connection when none comes, and pps_task() is driven by PPS
+// edges. The witness exists precisely for the case where nothing arrives, so it
+// cannot live behind a read that is waiting for one -- on a bench whose module
+// stopped talking, those two tasks say "no report from gpsd" over and over and
+// nothing in the log or in /status says whether the port heard a single byte.
+//
+// The counter is readable while gpsd holds the port, which is the whole point:
+// the alternative, opening /dev/ttyPS1 to look, splits the sentences between the
+// two readers and breaks the link being diagnosed.
+static void gps_link_task(void* param) {
+    gps_link_init(&gps_link);
+
+    double prev_ms = (double)timer_ms();
+    const char* prev_state = NULL;
+
+    for (;;) {
+        TaskSleepSec(GPS_LINK_SAMPLE_SEC);
+
+        kstr_t* text = read_file_string_reply(GPS_LINK_PROC);
+        long long rx_bytes, tx_bytes;
+
+        lock_enter(&gps_lock);
+        if (gps_link_parse(kstr_sp(text), GPS_LINK_PORT, &rx_bytes, &tx_bytes))
+            gps_link_update(&gps_link, rx_bytes, tx_bytes, ((double)timer_ms() - prev_ms) / 1000.0);
+        else
+            gps_link_unseen(&gps_link);
+        const char* state = gps_link_state_name(&gps_link);
+        lock_leave(&gps_lock);
+
+        if (text != NULL)
+            kstr_free(text);
+
+        prev_ms = (double)timer_ms();
+
+        // Say it once per change, not once per second: on the bench this state
+        // held for hours, and a line per second would bury the rest of the log.
+        // The bytes/s is in the message because it is the number that separates
+        // a link that is quiet from one that is carrying everything its receiver
+        // emits and cannot (960 B/s is all 9600 8N1 can do; see TODO T37).
+        if (prev_state == NULL || strcmp(prev_state, state) != 0) {
+            printf("GPS: serial link on ttyPS1 is %s", state);
+            if (gps_link.rx_rate >= 0.0)
+                printf(" (%.0f B/s, %lld bytes received)", gps_link.rx_rate, gps_link.rx_bytes);
+            printf("\n");
+            prev_state = state;
+        }
     }
 }
 

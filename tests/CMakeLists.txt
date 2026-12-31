@@ -150,6 +150,17 @@ add_executable(test_gps_sat_table
 target_include_directories(test_gps_sat_table PRIVATE ${KIWI_INCLUDE_DIRS})
 add_test(NAME gps_sat_table COMMAND test_gps_sat_table)
 
+# What the GNSS uart itself counted (/proc/tty/driver/xuartps), which is the only
+# witness that separates a module that has stopped driving its TX line from a
+# serial link too slow to carry what the module emits. Both are invisible to
+# every consumer that only asks the daemon for a solution, and both were seen on
+# the bench in successive boots.
+add_executable(test_gps_link
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_gps_link.cpp
+)
+target_include_directories(test_gps_link PRIVATE ${KIWI_INCLUDE_DIRS})
+add_test(NAME gps_link COMMAND test_gps_link)
+
 add_executable(test_iq_stamp
     ${CMAKE_CURRENT_SOURCE_DIR}/test_iq_stamp.cpp
 )

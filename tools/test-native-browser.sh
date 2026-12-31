@@ -142,6 +142,25 @@ if ! printf '%s\n' "$status_body" | grep -q '^tdoa_ch=4$'; then
     exit 1
 fi
 
+# The GNSS serial witness has to be honest about not having a uart to read.
+# "no counter" and "silent" are different answers -- the first is a build with no
+# such port in front of it, the second is a port that counted no bytes, which on a
+# receiver means a module that has stopped answering -- and collapsing them is how
+# someone ends up hunting a dead module on a bench that never had one.
+if ! printf '%s\n' "$status_body" | grep -q '^gps_link=no counter$'; then
+    echo "/status does not say the harness has no GNSS serial counter to read:"
+    printf '%s\n' "$status_body" | grep -E '^(gps_link|gps_rx_rate)='
+    tail -200 "$log_file"
+    exit 1
+fi
+
+if ! printf '%s\n' "$status_body" | grep -q '^gps_rx_rate=none$'; then
+    echo "/status reports a byte rate for a link it cannot see:"
+    printf '%s\n' "$status_body" | grep -E '^(gps_link|gps_rx_rate)='
+    tail -200 "$log_file"
+    exit 1
+fi
+
 if ! WEBSDR_HARNESS_URL="http://127.0.0.1:$port/" \
     WEBSDR_UPDATE_FIXTURE_URL="http://127.0.0.1:$fixture_port/" \
     WEBSDR_UPDATE_ROOT=$fixture_root \

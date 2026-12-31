@@ -2103,33 +2103,6 @@ function fetchJson(url) {
                 }
             };
         });
-        // The admin GPS page is where an operator reads the timing state, and the
-        // server's answer about the GNSS uart has to survive the trip through the
-        // gps_update JSON into the badge. The harness has no serial port in front
-        // of it, so what it must say is "no counter" and never "silent": the
-        // second word would tell whoever reads it that a module has stopped
-        // answering, on a bench that never had one. tests/test_gps_iq_clock.js
-        // pins the rendering of every word; this pins that the server and the
-        // page agree on which word this build is allowed to produce.
-        await clickAdminNav('id-nav-gps');
-        await adminPage.waitForFunction(() => {
-            const el = document.getElementById('id-gps-iq');
-            return el && /GPS serial link/.test(el.innerHTML);
-        }, null, { timeout: 15000 });
-        const adminGpsPage = await adminPage.evaluate(() => {
-            const html = document.getElementById('id-gps-iq').innerHTML;
-            const badge = label => {
-                const m = html.match(new RegExp(
-                    label + '</div>: <div[^>]*class="([^"]*)"[^>]*>([^<]*)</div>'));
-                return m ? { classes: m[1], value: m[2].trim() } : null;
-            };
-            return {
-                sampleClock: badge('IQ sample clock'),
-                gpsSecond: badge('GPS second'),
-                link: badge('GPS serial link')
-            };
-        });
-
         await clickAdminNav('id-nav-usage');
         await adminPage.waitForFunction(() =>
             document.querySelectorAll('.ui-usage-heat-cell').length === 168 &&
@@ -2667,17 +2640,52 @@ function fetchJson(url) {
         // only one PPS edge has arrived and both halves read "no anchor", which is
         // also correct, so a single read of this line passes or fails on how long
         // the build took.
-        // The predicate is repeated here rather than shared with the read below:
-        // waitForFunction serializes this function into the page, so it cannot close
-        // over a helper defined in the test.
+        // The whole settled line, in the server's own words, is what the read and
+        // the assertion below compare against, so it is named once here. The GNSS
+        // serial word is part of it: the harness has no uart in front of it, so the
+        // only word it may produce is "no counter", never "silent" -- the second
+        // would tell an operator that a module has stopped answering on a bench
+        // that never had one. tests/test_gps_iq_clock.js pins how every word
+        // renders; this pins which word this build is allowed to produce and that
+        // it survived the trip through the gps_update JSON into the badge.
+        // waitForFunction serializes its predicate into the page, so the line is
+        // passed to it as an argument rather than closed over.
+        const gpsIqLine = 'IQ sample clock: locked GPS second: locked ' +
+            'GPS serial link: no counter GPS solution second: none to compare';
         await adminPage.waitForFunction(
-            () => /^IQ sample clock: locked GPS second: locked/.test(
-                document.querySelector('.ui-admin-gps .id-gps-iq')
-                    ?.textContent?.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ')?.trim() || ''),
-            null, { timeout: 30000 }
-        );
+            line => document.querySelector('.ui-admin-gps .id-gps-iq')
+                ?.textContent?.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ')?.trim() === line,
+            gpsIqLine, { timeout: 30000 }
+        ).catch(async ex => {
+            // The line not settling has several causes this test cannot otherwise
+            // tell apart -- the tab never opened, the JSON never arrived, the page
+            // said a different word -- and a bare timeout says nothing about which.
+            const state = await adminPage.evaluate(() => ({
+                tab: window.admin ? admin.current_tab_name : null,
+                line: document.querySelector('.ui-admin-gps .id-gps-iq')?.textContent ?? null,
+                data: window.gps ? { gps_link: window.gps.gps_link,
+                                     gps_rx_rate: window.gps.gps_rx_rate } : null
+            }));
+            throw new Error(
+                `admin GPS page never reported the harness's timing line: ${ex.message} ` +
+                `page state: ${JSON.stringify(state)}`);
+        });
         const adminGPS = await adminPage.evaluate(() => {
             const page = document.querySelector('.ui-admin-gps');
+            // gps_iq_clock_html() writes each badge as a gray label div followed by
+            // the value div, so the badges are read by their label. They cannot be
+            // read by id: w3_div() puts the name in the class attribute, not in an
+            // id attribute, so getElementById finds nothing and a check written
+            // against it passes only by never reading anything. The page's own
+            // lookups go through w3_el(), which falls back to the class.
+            const badge = label => {
+                const divs = Array.from(page.querySelectorAll('.id-gps-iq div'));
+                for (let i = 0; i < divs.length; i++)
+                    if (divs[i].textContent.trim() === label && divs[i + 1])
+                        return { value: divs[i + 1].textContent.trim(),
+                                 classes: divs[i + 1].className };
+                return null;
+            };
             return {
                 heading: page.querySelector('.ui-admin-page-header h2')?.textContent,
                 sections: Array.from(page.querySelectorAll('.ui-admin-section > header h3'),
@@ -2685,6 +2693,9 @@ function fetchJson(url) {
                 infoTable: !!page.querySelector('.id-gps-info'),
                 infoRows: page.querySelectorAll('.id-gps-info tr').length,
                 iqClock: page.querySelector('.id-gps-iq')?.textContent?.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ')?.trim(),
+                linkBadge: badge('GPS serial link'),
+                linkData: window.gps ? { gps_link: window.gps.gps_link,
+                                         gps_rx_rate: window.gps.gps_rx_rate } : null,
                 channelTable: !!page.querySelector('.id-gps-ch'),
                 skyCanvas: !!page.querySelector('#id-gps-azel-canvas')
             };
@@ -3378,11 +3389,6 @@ function fetchJson(url) {
             adminStatus.runtime.histogramBars < 32 ||
             !adminStatus.runtime.resetButton)
             throw new Error(`invalid modern admin status page: ${JSON.stringify(adminStatus)}`);
-        if (!adminGpsPage.sampleClock || adminGpsPage.sampleClock.value !== 'locked' ||
-            !adminGpsPage.gpsSecond || adminGpsPage.gpsSecond.value !== 'locked' ||
-            !adminGpsPage.link || adminGpsPage.link.value !== 'no counter' ||
-            !adminGpsPage.link.classes.includes('w3-red'))
-            throw new Error(`invalid admin GPS page timing badges: ${JSON.stringify(adminGpsPage)}`);
         if (adminUsage.heading !== 'Usage' ||
             adminUsage.summaryCards !== 8 ||
             adminUsage.cardContrast.some(theme => theme.value < 4.5 || theme.label < 4.5) ||
@@ -3572,8 +3578,16 @@ function fetchJson(url) {
             adminGPS.infoRows < 2 ||
             !adminGPS.channelTable ||
             !adminGPS.skyCanvas ||
-            adminGPS.iqClock !== 'IQ sample clock: locked GPS second: locked ' +
-                'GPS solution second: none to compare')
+            adminGPS.iqClock !== gpsIqLine ||
+            // The badge is the same answer as the line, picked out of it by label,
+            // and the same answer again as the JSON field the page holds: three
+            // readings of one server value, and none of them may disagree. The
+            // badge is red because there is no counter to report.
+            adminGPS.linkBadge?.value !== 'no counter' ||
+            !adminGPS.linkBadge?.classes.includes('w3-red') ||
+            adminGPS.linkData?.gps_link !== 'no counter' ||
+            adminGPS.linkData?.gps_rx_rate !== null ||
+            adminGPS.linkBadge?.value !== adminGPS.linkData?.gps_link)
             throw new Error(`invalid modern admin GPS page: ${JSON.stringify(adminGPS)}`);
         if (adminLog.heading !== 'Server log' ||
             adminLog.sections.join(',') !== 'Log controls,Recent activity' ||

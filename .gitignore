@@ -7,3 +7,4 @@ build-arm-dbg
 build-harness
 debug
 node_modules
+__pycache__/

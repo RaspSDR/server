@@ -184,5 +184,20 @@ async function run(name, fakeArgs, toolArgs, options = {}) {
     assert.strictEqual(held.status, 2, held.stdout + held.stderr);
     assert(held.stdout.includes('gpsd holds'), held.stdout);
 
+    // 8. --identity asked at the speed the port happens to be open at rather than
+    // the speed the receiver answers at asks a module that is not listening. Run
+    // before the discovery on 2026-12-31 it printed "identity: no $GPTXT reply at
+    // 9600" for a bench module answering 60 checksummed sentences every 5 s at
+    // 115200, which reads to an operator like an antenna problem.
+    const identified = await run('identity-at-the-answered-speed', ['--nvm-baud', '115200', '--hz', '2'],
+        [...SCAN, '--identity']);
+    assert.strictEqual(identified.status, 0, identified.stdout + identified.stderr);
+    assert(identified.stdout.includes('the receiver answers at 115200'), identified.stdout);
+    assert(identified.stdout.includes('identity: $GPTXT'),
+        'the identity query has to be sent at the speed the discovery proved:\n' + identified.stdout);
+    assert(identified.stdout.indexOf('identity: $GPTXT') > identified.stdout.indexOf('the receiver answers at 115200'),
+        'the identity query must follow the discovery, not precede it:\n' + identified.stdout);
+    assert(identified.fakeLog.includes('cmd=PCAS06,0'), identified.fakeLog);
+
     console.log('gps link configuration tests passed');
 })();

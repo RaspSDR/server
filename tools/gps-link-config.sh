@@ -393,10 +393,6 @@ log "port=$GPS_PORT scan=[$GPS_SCAN] wanted=${GPS_WANTED:-none} window=${window_
 set_line_rate "$GPS_FALLBACK" || die 2 "could not set $GPS_PORT to $GPS_FALLBACK"
 open_port || die 2 "could not open $GPS_PORT"
 
-if [ -n "$SHOW_IDENTITY" ]; then
-    identity
-fi
-
 if ! discover; then
     close_port
     log "no speed produced a checksummed sentence; the module is not driving the line"
@@ -406,6 +402,18 @@ fi
 
 log "the receiver answers at $found_rate"
 target_rate=$found_rate
+
+# Asked after the discovery, at the speed the discovery proved. The port is opened
+# at the fallback speed, so asked where it used to be it went out at a speed the
+# module was not listening at: against a live module on 2026-12-31 this printed
+# "identity: no $GPTXT reply at 9600" for a receiver answering 60 checksummed
+# sentences every 5 s at 115200. A query sent at the wrong speed says nothing about
+# the module, and an operator reading that line would go and look at an antenna
+# that is fine.
+if [ -n "$SHOW_IDENTITY" ]; then
+    set_line_rate "$found_rate"
+    identity
+fi
 
 if [ -n "$GPS_WANTED" ] && [ "$GPS_WANTED" != "$found_rate" ]; then
     # Change the receiver first, then the local uart: the receiver stops

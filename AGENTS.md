@@ -338,7 +338,11 @@ them to IQ mode and decodes the GPS stamp from the sound-stream packets, samples
 one channel with the TDoA panel's own collector (`tdoa_collect.js` loaded into a
 page on the receiver; `--tdoa-freq`, `--tdoa-seconds`) and checks the collected
 stamps pass the panel's own axis check, then listens with several sessions at
-once. Whether a TDoA sampler connection must be admitted or refused follows
+once. It also reports the GNSS serial-link witness (`gps_link=`, `gps_rx_rate=`,
+and that rate as a fraction of the configured baud) without failing on it: a
+silent link is a bench fault the operator has to be told about, not a server
+defect, while a word that contradicts its own byte rate is.
+Whether a TDoA sampler connection must be admitted or refused follows
 `sample_clock=`: on a receiver that is not stamping, its own explained refusal is
 the pass, and that judgement is pinned without hardware by
 `tests/test_device_check_branches.js`. It changes no setting and refuses to run
@@ -443,6 +447,27 @@ reports whether the edge the stamps are measured from is arriving is
 module is answering at all is the `ttyPS1` receive count in
 `/proc/tty/driver/xuartps`: readable while gpsd holds the port, and zero for a dead
 module.
+
+The server reads that counter itself, so the answer is on `/status` and needs no
+ssh and no probe: `gps_link=` is `active`, `silent`, `measuring` or `no counter`
+(`gps/gps_link.h`, sampled by its own task in `gps/gps.cpp` because neither GPS
+task is guaranteed to be running when nothing arrives), and `gps_rx_rate=` is the
+bytes/s of the last interval. `active` requires bytes in the interval just
+measured, so a 0 B/s reading is never reassuring; `measuring` covers the first
+interval and the run of empty ones before `silent` is earned. The admin GPS page shows the same two beside the
+sample clock badges. Keep the words distinguishable: `silent` means the port was
+there and counted nothing (the bench module in a boot where it never spoke:
+`rx:0` five minutes in, and nothing from a direct read with gpsd stopped either),
+while `no counter` means the build has no such uart, which is what the native
+harness reports and what `tools/test-native-browser.sh` asserts.
+
+`gps_rx_rate=` is also the only witness of the 9600-baud saturation tracked as
+T37: NMEA here is 8N1, ten bits per character, so 9600 baud carries 960 B/s and
+the bench measured 10190 bytes in the ~11 s after power-on (~926 B/s, 96 % of the
+port). `sample_clock_gps_diff=` cannot show that defect any more -- it reports the
+lag of a report that arrived, and says `none` about one that never did -- so any
+change to the configured rate has to be judged by this byte rate going down as a
+fraction of the port, not by the fix arriving sooner.
 
 Build the ARM release on the host and verify the artifact before deployment:
 

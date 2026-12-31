@@ -39,13 +39,14 @@ function load_client() {
 }
 
 // both halves of the state, as the server sends them
-function render(sample_clock, sample_clock_gps, gps_diff) {
+function render(sample_clock, sample_clock_gps, gps_diff, gps_link, gps_rx_rate) {
     const { context, elements } = load_client();
     context.gps = {
         ch: [], stype: 1, run: '1:00', ttff: null, gpstime: null, utc_offset: null,
         lat: 0, acq: 0, track: 0, good: 0, fixes: 0, fixes_min: 0,
         adc_clk: 122.88, adc_corr: 0, is_corr: 0,
-        sample_clock, sample_clock_gps, sample_clock_gps_diff: gps_diff
+        sample_clock, sample_clock_gps, sample_clock_gps_diff: gps_diff,
+        gps_link, gps_rx_rate
     };
     context.gps_update_admin_cb();
     return elements['id-gps-iq'].innerHTML;
@@ -113,5 +114,36 @@ assert.ok(badge(html, 'GPS solution second').classes.includes('w3-red'));
 // and a server that predates the field is in the same category
 html = render(undefined, undefined, undefined);
 assert.strictEqual(badge(html, 'GPS solution second').value, 'none to compare');
+
+// The fourth badge is the one that does not come from the daemon at all: the
+// kernel's count of bytes received on the GNSS uart. Every field above reports
+// what the daemon knows, and "no solution" looks the same whether the module has
+// stopped driving its TX line (measured on the bench: rx:0 for five minutes, and
+// nothing from a direct read of /dev/ttyPS1 with gpsd stopped either) or the link
+// cannot carry what the module emits (measured at power-on: 10190 bytes in ~11 s,
+// ~926 B/s against the 960 B/s a 9600 8N1 port can carry in total).
+html = render('no anchor', 'no anchor', null, 'silent', 0);
+assert.deepStrictEqual(badge(html, 'GPS serial link'),
+    { classes: ['w3-round-xlarge', 'w3-padding-LR-6', 'w3-red', 'w3-show-span'], value: 'silent (0 B/s)' });
+
+// a link at the ceiling of its baud is the T37 case: alive, and the rate is what
+// says so, because a saturated link still reports a fix
+html = render('locked', 'locked', -5.417, 'active', 926);
+assert.deepStrictEqual(badge(html, 'GPS serial link'),
+    { classes: ['w3-round-xlarge', 'w3-padding-LR-6', 'w3-green', 'w3-show-span'], value: 'active (926 B/s)' });
+
+// the first interval has no difference to divide yet, and that is not silence
+html = render('locked', 'locked', null, 'measuring', null);
+assert.strictEqual(badge(html, 'GPS serial link').value, 'measuring');
+assert.ok(badge(html, 'GPS serial link').classes.includes('w3-yellow'));
+
+// the harness has no uart in front of it: it must not be shown as a dead module
+html = render('locked', 'locked', null, 'no counter', null);
+assert.strictEqual(badge(html, 'GPS serial link').value, 'no counter');
+assert.ok(badge(html, 'GPS serial link').classes.includes('w3-red'));
+
+// a server that predates the fields is not the same as a link that is silent
+html = render('locked', 'locked', null, undefined, undefined);
+assert.match(html, /GPS serial link<\/div>: unknown/);
 
 console.log('admin GPS page IQ sample clock state tests passed');

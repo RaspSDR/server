@@ -2709,6 +2709,20 @@ function gps_iq_clock_html()
 			' ' + w3_span('w3-round-xlarge w3-padding-LR-6 '+ ('locked' == value ? 'w3-green' : 'w3-red'), value);
 	}
 
+	// What the GNSS uart counted, from the kernel rather than from the daemon. All
+	// of the above reports what the daemon knows, and "no solution" is just as
+	// consistent with a module that has stopped driving its TX line as with a link
+	// too slow to carry the sentences it does emit (960 B/s is the whole of a 9600
+	// 8N1 port). The byte rate is what separates them, and it is read without
+	// taking the port away from gpsd.
+	s += '&nbsp; &nbsp; ' + w3_span('w3-text-gray', 'GPS serial link') + ':';
+	var link = gps.gps_link;
+	var link_rate = (gps.gps_rx_rate === undefined || gps.gps_rx_rate === null) ?
+		'' : ' (' + gps.gps_rx_rate + ' B/s)';
+	var link_cls = (link === 'active') ? 'w3-green' : ((link === 'measuring') ? 'w3-yellow' : 'w3-red');
+	s += (link === undefined || link === null) ? ' unknown' :
+		' ' + w3_span('w3-round-xlarge w3-padding-LR-6 ' + link_cls, link + link_rate);
+
 	// How far the second the GPS solution names is behind the second the
 	// receiver's own grid named when that solution arrived. The IQ stamps are
 	// built from the grid; the solution's second is the witness that the clock

@@ -2103,6 +2103,33 @@ function fetchJson(url) {
                 }
             };
         });
+        // The admin GPS page is where an operator reads the timing state, and the
+        // server's answer about the GNSS uart has to survive the trip through the
+        // gps_update JSON into the badge. The harness has no serial port in front
+        // of it, so what it must say is "no counter" and never "silent": the
+        // second word would tell whoever reads it that a module has stopped
+        // answering, on a bench that never had one. tests/test_gps_iq_clock.js
+        // pins the rendering of every word; this pins that the server and the
+        // page agree on which word this build is allowed to produce.
+        await clickAdminNav('id-nav-gps');
+        await adminPage.waitForFunction(() => {
+            const el = document.getElementById('id-gps-iq');
+            return el && /GPS serial link/.test(el.innerHTML);
+        }, null, { timeout: 15000 });
+        const adminGpsPage = await adminPage.evaluate(() => {
+            const html = document.getElementById('id-gps-iq').innerHTML;
+            const badge = label => {
+                const m = html.match(new RegExp(
+                    label + '</div>: <div[^>]*class="([^"]*)"[^>]*>([^<]*)</div>'));
+                return m ? { classes: m[1], value: m[2].trim() } : null;
+            };
+            return {
+                sampleClock: badge('IQ sample clock'),
+                gpsSecond: badge('GPS second'),
+                link: badge('GPS serial link')
+            };
+        });
+
         await clickAdminNav('id-nav-usage');
         await adminPage.waitForFunction(() =>
             document.querySelectorAll('.ui-usage-heat-cell').length === 168 &&
@@ -3351,6 +3378,11 @@ function fetchJson(url) {
             adminStatus.runtime.histogramBars < 32 ||
             !adminStatus.runtime.resetButton)
             throw new Error(`invalid modern admin status page: ${JSON.stringify(adminStatus)}`);
+        if (!adminGpsPage.sampleClock || adminGpsPage.sampleClock.value !== 'locked' ||
+            !adminGpsPage.gpsSecond || adminGpsPage.gpsSecond.value !== 'locked' ||
+            !adminGpsPage.link || adminGpsPage.link.value !== 'no counter' ||
+            !adminGpsPage.link.classes.includes('w3-red'))
+            throw new Error(`invalid admin GPS page timing badges: ${JSON.stringify(adminGpsPage)}`);
         if (adminUsage.heading !== 'Usage' ||
             adminUsage.summaryCards !== 8 ||
             adminUsage.cardContrast.some(theme => theme.value < 4.5 || theme.label < 4.5) ||

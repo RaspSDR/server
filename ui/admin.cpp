@@ -32,6 +32,7 @@ Boston, MA  02110-1301, USA.
 #include "net.h"
 #include "peri.h"
 #include "gps_.h"
+#include "gps_link.h"
 #include "coroutines.h"
 #include "debug.h"
 #include "printf.h"
@@ -1103,10 +1104,22 @@ void c2s_admin(void* param) {
                 else
                     snprintf(gps_time_diff_str, sizeof(gps_time_diff_str), "null");
 
+                // Same as /status: what the uart itself counted. The badges above
+                // report what the daemon knows, which stays "no fix" whether the
+                // module is silent or the port cannot carry what it emits, so the
+                // page has to say which of those it is looking at.
+                char gps_rx_rate_str[32];
+                if (gps_link.rx_rate >= 0.0)
+                    snprintf(gps_rx_rate_str, sizeof(gps_rx_rate_str), "%.0f", gps_link.rx_rate);
+                else
+                    snprintf(gps_rx_rate_str, sizeof(gps_rx_rate_str), "null");
+
                 sb = kstr_asprintf(sb, ",\"acq\":%d,\"track\":%d,\"good\":%d,\"fixes\":%d,\"fixes_min\":%d,\"adc_clk\":%.6f,\"adc_corr\":%d,\"is_corr\":%d"
-                                       ",\"sample_clock\":\"%s\",\"sample_clock_gps\":\"%s\",\"sample_clock_gps_diff\":%s}",
+                                       ",\"sample_clock\":\"%s\",\"sample_clock_gps\":\"%s\",\"sample_clock_gps_diff\":%s"
+                                       ",\"gps_link\":\"%s\",\"gps_rx_rate\":%s}",
                                    gps.acquiring ? 1 : 0, gps.tracking, gps.good, gps.fixes, gps.fixes_min, adc_clock_system() / 1e6, clk.adc_gps_clk_corrections, clk.is_corr ? 1 : 0,
-                                   sample_clock_reason_name(sample_clock_state()), sample_clock_reason_name(sample_clock_pps_state()), gps_time_diff_str);
+                                   sample_clock_reason_name(sample_clock_state()), sample_clock_reason_name(sample_clock_pps_state()), gps_time_diff_str,
+                                   gps_link_state_name(&gps_link), gps_rx_rate_str);
 
                 send_msg_encoded(conn, "MSG", "gps_update_cb", "%s", kstr_sp(sb));
                 kstr_free(sb);

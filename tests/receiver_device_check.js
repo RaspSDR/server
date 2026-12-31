@@ -95,6 +95,11 @@ function decodeIqHeader(payload) {
 // 2017-01-01; a future leap second makes this fail with a delta of one second,
 // which is the signal to update the constant rather than to widen the tolerance.
 const GPS_UNIX_EPOCH = 315964800;
+// How long to wait for a receiver that has just started to name both halves of the
+// sample clock state. Seven seconds is what the native harness needs; the bound is
+// generous so that a slow-to-lock receiver is still judged, not excused.
+const SAMPLE_CLOCK_SETTLE_S = 40;
+
 const GPS_WEEK_SEC = 604800;
 const LEAP_SECONDS = 18;
 
@@ -184,14 +189,40 @@ async function receiveSession(browser, freq_khz, collect_iq) {
     check(users <= Number(fields.users_max || 0), 'the receiver is below its user limit',
         `${users}/${fields.users_max}`);
 
-    const sampleClock = fields.sample_clock;
-    const sampleClockGps = fields.sample_clock_gps;
-    check(sampleClock !== undefined && sampleClock !== '',
-        '/status carries sample_clock=', `value "${sampleClock}"`);
-    check(sampleClockGps !== undefined && sampleClockGps !== '',
-        '/status carries sample_clock_gps=', `value "${sampleClockGps}"`);
+    check(fields.sample_clock !== undefined && fields.sample_clock !== '',
+        '/status carries sample_clock=', `value "${fields.sample_clock}"`);
+    check(fields.sample_clock_gps !== undefined && fields.sample_clock_gps !== '',
+        '/status carries sample_clock_gps=', `value "${fields.sample_clock_gps}"`);
     check(fields.sample_clock_gps_diff !== undefined,
         '/status carries sample_clock_gps_diff=', `value "${fields.sample_clock_gps_diff}"`);
+
+    // Neither of those two answers is knowable until a second PPS edge has come in.
+    // pps_task() has to compare a later edge against an earlier one before it can
+    // call the grid in step (pps_edge_advance() in gps/gps_time.h), so a receiver
+    // read within its first few seconds answers "no anchor" whatever its bitstream
+    // and driver can do: measured on the native harness, /status first answered at
+    // ~6 s with sample_clock=locked, sample_clock_gps=no anchor and tdoa_ch=-1, and
+    // named both halves locked at ~7 s. This check is run against a binary that was
+    // started a minute ago, so it waits out those seconds rather than taking the
+    // first answer for the state -- and stops waiting at a bound, because a receiver
+    // that never locks has to be reported as one.
+    let settled = 0;
+    while (fields.sample_clock !== 'locked' || fields.sample_clock_gps !== 'locked') {
+        if (settled >= SAMPLE_CLOCK_SETTLE_S)
+            break;
+        await new Promise(r => setTimeout(r, 2000));
+        settled += 2;
+        const again = statusFields((await get('/status')).body);
+        for (const k of Object.keys(again))
+            fields[k] = again[k];
+    }
+    if (settled)
+        console.log(`sample clock took ${settled}s to name both halves` +
+            (fields.sample_clock === 'locked' && fields.sample_clock_gps === 'locked' ?
+                '' : `, still ${fields.sample_clock}/${fields.sample_clock_gps} after the bound`));
+
+    const sampleClock = fields.sample_clock;
+    const sampleClockGps = fields.sample_clock_gps;
 
     // "locked" is the only value that means the IQ stream is on the GPS grid;
     // every other string says what is missing (init/sample_clock.cpp). The point

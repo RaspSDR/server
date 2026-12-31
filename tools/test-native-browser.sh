@@ -88,6 +88,34 @@ for field in sample_clock sample_clock_gps; do
         exit 1
     fi
 done
+# Both answers need two PPS edges before they are knowable. pps_task() requires a
+# later edge to advance the edge count and the second it names by one each
+# (pps_edge_advance() in gps/gps_time.h) -- that is the lost-edge and clock-step
+# detector -- so until a second edge has arrived there is nothing to compare, and
+# the fields answer "no anchor" for the first second or two after startup. Wait for
+# the answer rather than reading it once, with a bound short enough that a harness
+# that cannot lock is still the failure it is meant to be.
+waited=0
+while ! { printf '%s\n' "$status_body" | grep -q '^sample_clock=locked$' &&
+          printf '%s\n' "$status_body" | grep -q '^sample_clock_gps=locked$'; }; do
+    if ! kill -0 "$server_pid" 2>/dev/null; then
+        echo "native server stopped before its sample clock locked:"
+        printf '%s\n' "$status_body" | grep -E '^(sample_clock|sample_clock_gps|tdoa_ch)='
+        tail -200 "$log_file"
+        exit 1
+    fi
+    waited=$((waited + 1))
+    if [ "$waited" -ge 20 ]; then
+        break
+    fi
+    sleep 1
+    status_body=$(curl --fail --silent --max-time 5 "http://127.0.0.1:$port/status") || {
+        echo "could not re-read /status while waiting for the sample clock"
+        tail -200 "$log_file"
+        exit 1
+    }
+done
+
 # The harness reports the HF shape: a sample-clock anchor and PPS edges it pairs
 # them with (native/peri.cpp says how synthetic those are). Without an anchor at
 # all neither half of the offer rule can be reached from a browser test, and the

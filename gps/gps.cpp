@@ -174,10 +174,19 @@ static void update_gps_info_before(int samp_hour, int samp_min) {
         // printf("GPS fixes_min=%d fixes_min_incr=%d\n", gps.fixes_min, gps.fixes_min_incr);
         gps.fixes_min = gps.fixes_min_incr;
         gps.fixes_min_incr = 0;
-        for (int sat = 0; sat < MAX_SATS; sat++) {
-            gps.az[gps.last_samp][sat] = 0;
-            gps.el[gps.last_samp][sat] = 0;
+
+        // Clear the readings of the period that just ended -- but there is no
+        // period that ended before the first timed report, and last_samp is still
+        // the -1 it starts at. az[-1] and el[-1] are the last row of the table in
+        // front of the one named, so this is where the first fix of every process
+        // used to wipe a real row of readings that nothing had taken yet.
+        if (gps_azel_row_valid(gps.last_samp, AZEL_NSAMP)) {
+            for (int sat = 0; sat < MAX_SATS; sat++) {
+                gps.az[gps.last_samp][sat] = 0;
+                gps.el[gps.last_samp][sat] = 0;
+            }
         }
+
         gps.last_samp = samp_min;
     }
 }

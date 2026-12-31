@@ -75,8 +75,10 @@ Treat ARM/Alpine behavior as authoritative.
   headless browser.
 - `tools/`: `tools/alpine-sysroot.sh` fetches the Alpine ARM root the target
   build links against, `tools/cmake/arm-musl-toolchain.cmake` is the ARM
-  cross-compile toolchain, and `tools/test-native-browser.sh` and
-  `tools/test-native-update.sh` build and drive the native browser harness.
+  cross-compile toolchain, `tools/test-native-browser.sh` and
+  `tools/test-native-update.sh` build and drive the native browser harness, and
+  `tools/get-tdoa-reference-iq.sh` fetches the reference TDoA recordings the
+  whole-chain TDoA check measures against.
 - `build/`: generated output. Never hand-edit or commit generated files from
   this directory.
 
@@ -332,6 +334,27 @@ Tests such as `tests/test_update_channel_check.js` run the browser scripts in a
 Node `vm` context. Prefer that for client-side ordering and state changes a
 browser harness would reach only by chance.
 
+`tests/test_tdoa_reference_iq.js` is the corpus-scored layer above that: it puts
+the reference TDoA project's own DCF77 recordings through
+`web/extensions/TDoA/tdoa_stamps.js` and `tdoa_dsp.js` and requires the lags and
+the position fit to reproduce numbers measured from that project's code. The
+six WAVs are not vendored (8.6 MB of someone else's captures), so the test reads
+them from `TDOA_IQ_DIR` and reports SKIP without it:
+
+```sh
+TDOA_IQ_DIR=$(tools/get-tdoa-reference-iq.sh) npm run test:js
+```
+
+`tools/get-tdoa-reference-iq.sh` pins the upstream commit and a sha256 per file,
+caches under `${XDG_CACHE_HOME:-$HOME/.cache}/web888/tdoa-reference`, and refuses
+any file that does not hash to the pin -- the expected lags are a property of
+those exact bytes, so a corpus that changed underneath the test would report a
+defect in the receiver chain that does not exist. `tools/test-native-browser.sh`
+calls it before CTest, so `npm test` and CI run this check rather than only
+people who remembered the variable; the run prints whether the corpus was
+obtained, because a SKIP that nobody notices is how the whole-chain check stayed
+out of CI in the first place.
+
 `tests/receiver_device_check.js` is the check that needs a physical receiver.
 It reads `/status`, opens browser sessions against the receiver, switches one of
 them to IQ mode and decodes the GPS stamp from the sound-stream packets, samples
@@ -389,7 +412,10 @@ RAM disk. Never leave the service stopped.
 commands above:
 
 - `native-host-verification` runs `npm test`: the JavaScript tests, then the
-  native browser harness, which builds the harness and runs CTest.
+  native browser harness, which builds the harness and runs CTest. It caches the
+  pinned reference TDoA recordings (`actions/cache`, keyed on the upstream commit
+  the corpus is pinned to) and gives the harness step the job token, so the
+  corpus fetch is not limited to GitHub's 60 anonymous requests an hour.
 - `arm-target-build` provisions the Alpine root with
   `tools/alpine-sysroot.sh` (cached by that script's hash), cross compiles
   `Release` with `ENABLE_HDFL=ON` and `KIWI_TESTS=ON`, checks that
@@ -779,6 +805,10 @@ The Vivado design and the kernel driver live in the parent image repository
   functions, a native-harness browser test for client/server protocol paths
   such as the admin WebSocket and the admin AJAX uploads, and the receiver
   itself for FPGA, ADC, PPS and real receiver concurrency.
+  Where the behavior is an algorithm with an outside reference, score it against
+  that reference's own data rather than only against fixtures built here:
+  `tests/test_tdoa_reference_iq.js` is what would notice a correlation change
+  that every in-repo fixture still likes.
 - Register new tests with CTest in `tests/CMakeLists.txt`, and add the ones that
   need a browser or the harness to `npm test` so CI runs them. A check that
   needs the physical receiver cannot run in CI, so state the device check and

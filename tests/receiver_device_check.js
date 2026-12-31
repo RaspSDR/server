@@ -408,6 +408,9 @@ async function receiveSession(browser, freq_khz, collect_iq) {
 
             const res = await tdoa_collect_run(group, { collect_s: seconds });
             const axis = res.axes.length ? res.axes[0] : null;
+            // the axis this station would offer, accepted or not: the reason it was
+            // refused is only worth reading together with the numbers behind it
+            const s = st.stream();
             return {
                 connected: true,
                 info: res.stations[0],
@@ -418,6 +421,12 @@ async function receiveSession(browser, freq_khz, collect_iq) {
                     first: axis.t[0], last: axis.t[axis.t.length - 1],
                     fs: axis.fs, rate: axis.rate, peak: axis.peak
                 } : null,
+                diag: {
+                    samples: s.t.length, peak: s.peak, gaps: s.gaps, fs: s.fs,
+                    anchors: s.anchors, anchors_dropped: s.anchors_dropped,
+                    rate_intervals: s.rate_intervals, solution_age: s.solution_age,
+                    dropped: s.dropped, contradiction: s.rate_contradiction || null
+                },
                 saw_at: Date.now()
             };
         }, { seconds: TDOA_SAMPLE_SECONDS, freq_khz: TDOA_FREQ_KHZ });
@@ -433,8 +442,42 @@ async function receiveSession(browser, freq_khz, collect_iq) {
                 `${info.packets} packets, ${info.seconds} s of samples`);
             check(sampled.connected && info.bad === 0, 'every IQ packet the panel asked for parsed',
                 `${info.bad} bad${info.bad_example ? ': ' + info.bad_example : ''}`);
-            check(sampled.axes === 1, "the collected stream passes the panel's own axis check",
-                `axes=${sampled.axes} accept=${sampled.accept} station_axis=${info.axis}`);
+            const d = sampled.diag || {};
+            console.log(`axis: samples=${d.samples} peak=${d.peak} fs=${d.fs}` +
+                ` anchors=${d.anchors} intervals=${d.rate_intervals} gaps=${d.gaps}` +
+                ` dropped=${JSON.stringify(d.dropped)}` +
+                `${d.contradiction ? ` contradiction=${d.contradiction}` : ''}`);
+
+            // A stream of all-zero samples is not a TDoA sample, and the panel says so
+            // itself ("the stream is silent", tdoa_axis_accept()). The receiver says the
+            // same thing about its own input in /status: snr= and ant_connected= come
+            // from SNR_calc() over the waterfall (rx/rx_util.cpp), which calls an input
+            // with no peaks "antenna disconnected". Decimated by rx_decim, an input with
+            // nothing on it lands under 1 LSB of the int16 the wire carries, so every
+            // sample reads as an exact zero rather than as noise.
+            //
+            // That is a bench condition rather than a defect, but it does mean the
+            // sampling path is not validated by this run, so the check says which of the
+            // two it is and judges only what a silent input can still witness: the
+            // stamps, which carry no amplitude.
+            const silent = !(d.peak > 0);
+            check(!silent, 'the receiver has RF input the panel can sample',
+                `peak ${d.peak} over ${d.samples} samples at ${TDOA_FREQ_KHZ} kHz` +
+                (silent ? `; /status says snr=${fields.snr} ant_connected=${fields.ant_connected},` +
+                    ' so this run cannot validate the sampling path' : ''));
+
+            if (!silent) {
+                check(sampled.axes === 1, "the collected stream passes the panel's own axis check",
+                    `axes=${sampled.axes} accept=${sampled.accept} station_axis=${info.axis}`);
+            }
+            else if (d.samples) {
+                // what is still checkable with no signal: a silent stream whose stamps
+                // still measure the rate the session was opened at says the anchor is
+                // doing its job whatever the RF is doing
+                check(d.rate_intervals >= 1 && isFinite(d.fs) && Math.abs(d.fs / info.nominal_rate - 1) <= 0.01,
+                    'the stamps still describe the sample rate on a silent stream',
+                    `${d.rate_intervals} intervals, fs=${d.fs} against ${info.nominal_rate} Hz nominal`);
+            }
             if (sampled.axis) {
                 // the stamps are seconds the panel will correlate, so they have to
                 // sit where the host clock says this second is; the sound pipeline

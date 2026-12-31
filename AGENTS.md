@@ -573,6 +573,16 @@ The Vivado design and the kernel driver live in the parent image repository
   It is published rather than judged, because how much lag to accept is the
   operator's call, and it is the only witness that the clock the PPS timestamps
   come from is at the right absolute second.
+  A receiver with nothing on its antenna still stamps. Decimated by `rx_decim`,
+  an input with no signal in it lands under 1 LSB of the int16 the IQ wire
+  carries, so every sample is an exact zero; `snr=` and `ant_connected=` in
+  `/status` say it (both from `SNR_calc()` in `rx/rx_util.cpp`, which calls a band
+  with no peaks "antenna disconnected") and the panel's own reason is
+  "the stream is silent" (`tdoa_axis_accept()` in `web/extensions/TDoA/tdoa_stamps.js`).
+  That is an RF precondition rather than a timestamp fault, and the stamps in the
+  same silent stream still measure the sample rate: that is how
+  `tests/receiver_device_check.js` separates "this bench has no signal" from
+  "this receiver cannot be sampled".
   A fourth value, `tdoa_ch=`, is what the TDoA service samples by: the number of
   channels the receiver offers, or `-1` for "do not sample me". `iq_stamp_tdoa_channels()`
   in `rx/iq_stamp.h` derives it, and `support/stats.cpp` admits a connection on the

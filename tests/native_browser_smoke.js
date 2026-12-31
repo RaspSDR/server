@@ -2616,12 +2616,22 @@ function fetchJson(url) {
             () => document.querySelectorAll('.ui-admin-gps .id-gps-info tr').length > 1,
             null, { timeout: 10000 }
         );
-        // The IQ sample clock line comes from the same JSON. The fake receiver
-        // has no sample clock anchor, so it has to say so in the server's own
-        // words rather than leave the line blank.
+        // The IQ sample clock line comes from the same JSON. The harness reports a
+        // sample clock anchor, so both halves of the sample clock state can be
+        // locked here, and the page has to say so in the server's own words rather
+        // than leave the line blank. Waiting for the settled wording rather than for
+        // the line to exist at all is deliberate: for the first seconds of a process
+        // only one PPS edge has arrived and both halves read "no anchor", which is
+        // also correct, so a single read of this line passes or fails on how long
+        // the build took.
+        // The predicate is repeated here rather than shared with the read below:
+        // waitForFunction serializes this function into the page, so it cannot close
+        // over a helper defined in the test.
         await adminPage.waitForFunction(
-            () => document.querySelector('.ui-admin-gps .id-gps-iq')?.textContent?.includes('IQ sample clock'),
-            null, { timeout: 10000 }
+            () => /^IQ sample clock: locked GPS second: locked/.test(
+                document.querySelector('.ui-admin-gps .id-gps-iq')
+                    ?.textContent?.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ')?.trim() || ''),
+            null, { timeout: 30000 }
         );
         const adminGPS = await adminPage.evaluate(() => {
             const page = document.querySelector('.ui-admin-gps');
@@ -3495,8 +3505,7 @@ function fetchJson(url) {
             adminGPS.infoRows < 2 ||
             !adminGPS.channelTable ||
             !adminGPS.skyCanvas ||
-            adminGPS.iqClock !== 'IQ sample clock: no sample anchor in this bitstream or driver ' +
-                'GPS second: no sample anchor in this bitstream or driver ' +
+            adminGPS.iqClock !== 'IQ sample clock: locked GPS second: locked ' +
                 'GPS solution second: none to compare')
             throw new Error(`invalid modern admin GPS page: ${JSON.stringify(adminGPS)}`);
         if (adminLog.heading !== 'Server log' ||

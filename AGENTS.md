@@ -583,20 +583,28 @@ The Vivado design and the kernel driver live in the parent image repository
   the anchor was added to distinguish. The admin GPS page shows the same two
   strings below the receiver solution table, so the two places cannot disagree.
   A third value, `sample_clock_gps_diff=`, is how far the second a GPS solution
-  names is from the second the PPS edge names (negative = the solution is late);
+  names is behind the second the receiver's own grid named at the instant that
+  solution arrived (negative = the report was already that old when it got here);
   `none` means there was nothing to compare, which is not the same as agreeing.
-  It is published rather than judged, because how much lag to accept is the
-  operator's call, and it is the only witness that the clock the PPS timestamps
-  come from is at the right absolute second.
-  Its floor is not zero. The comparison is made when an edge is read, against the
-  second the last solution named, so it carries that solution's age: a receiver
-  resolving once a second can only ever be one epoch behind the next edge, and
-  interleaving a sentence with the edge after it makes two epochs the floor.
-  Measured here, -1.000 with solution ages of 0-1 s is a healthy link, while
-  -5.000 to -6.000 was the 9600-baud port carrying 91-100 % of its own NMEA load.
-  `tests/receiver_device_check.js` fails it above two whole seconds; getting that
-  bound down means measuring when the solution arrives rather than when the next
-  edge is read (TODO.txt T51).
+  It is the only witness that the clock the PPS timestamps come from is at the
+  right absolute second, and it is published rather than judged: how much lag to
+  accept is the operator's call.
+  It is measured when the solution arrives, and that is the whole design. Measured
+  when the next PPS edge is read -- which is what it did -- the number also
+  carries the age of the solution: a module resolving once a second names second
+  N, an edge read at N+1 can only compare against N, and interleaving a sentence
+  with that edge makes two whole seconds the best a healthy link can read, so
+  -1.000 proved nothing while -5.000 to -6.000 was the 9600-baud port carrying
+  91-100 % of its own NMEA load. With the lag as the only term a report delivered
+  in the second it names is under a second, and a saturated line is still
+  several. The arrival instant is `CLOCK_REALTIME`, which is the same clock the
+  kernel timestamps the PPS edges with; the residual and consecutive-second tests
+  in `gps/gps_time.h` are what license using it, so the witness is dropped rather
+  than published when the grid is not naming seconds, and a number older than
+  `GPS_WITNESS_MAX_AGE_S` in `gps/gps.cpp` goes back to `none`.
+  `tests/receiver_device_check.js` fails it above two whole seconds, which is
+  seconds of lag on any receiver here; the sub-second healthy reading is still
+  owed on the bench (TODO.txt T51, T37).
   A receiver with nothing on its antenna still stamps. Decimated by `rx_decim`,
   an input with no signal in it lands under 1 LSB of the int16 the IQ wire
   carries, so every sample is an exact zero; `snr=` and `ant_connected=` in

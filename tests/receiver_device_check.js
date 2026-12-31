@@ -228,11 +228,11 @@ async function receiveSession(browser, freq_khz, collect_iq) {
     // every other string says what is missing (init/sample_clock.cpp). The point
     // of the check is that the two halves and the wire agree, not that any
     // particular reason is expected, so no value list is duplicated here.
-    // The distance between the second a GPS solution names and the second the PPS
-    // edge names. The stamps use the second the edge names, so this number is the
-    // witness that the clock underneath them is the right absolute one; seconds of
-    // lag here with both states locked means the serial path is behind, not that
-    // the timestamps are.
+    // The distance between the second a GPS solution names and the second the
+    // receiver's own grid named when that solution arrived. The stamps use the
+    // grid's, so this number is the witness that the clock underneath them is the
+    // right absolute one; seconds of lag here with both states locked means the
+    // serial path is behind, not that the timestamps are.
     const gpsDiff = fields.sample_clock_gps_diff;
     console.log(`sample_clock=${sampleClock} sample_clock_gps=${sampleClockGps} gps_diff=${gpsDiff}`);
 
@@ -253,25 +253,21 @@ async function receiveSession(browser, freq_khz, collect_iq) {
     // on the wrong second, and nothing a client can see would tell it.
     if (stampsUsable && gpsDiff !== 'none') {
         const diff = Number(gpsDiff);
-        // What this number can and cannot say. It is measured at the receiver and
-        // compares whole seconds, and the second it compares against is the one the
-        // last solution named, so it carries the age of that solution: a receiver
-        // updating once a second names second N in a solution the edge at N+1 can
-        // only ever compare against N, which is -1 s with a perfectly healthy link.
-        // Interleaving the arrival of a sentence with the edge that follows it makes
-        // two epochs the floor.
+        // Measured at the receiver, against the receiver's own grid, so no sound
+        // path, network or host clock is in it. It is taken when the solution
+        // arrives, which is what leaves the lag of the path that carried the report
+        // as the only thing it can report: a solution delivered in the second it
+        // names reads under one second, and the same receiver read 5 s of it while
+        // its 9600 port carried 91-100 % of its own NMEA load (T37).
         //
-        // Above that floor it is the serial path: the same number on this bench
-        // measured -5.000 and -6.000 while the module's 9600 port was carrying 91-100
-        // % of its own NMEA load and the sentences were seconds late (T37). So more
-        // than two whole seconds of distance is that defect, and it is what this
-        // check is for; getting the bound down again needs the witness itself to
-        // stop including the solution's age (measured when the solution arrives, not
-        // when the next edge is read), which is TODO.txt T51.
+        // The bound is deliberately loose until the bench records the healthy
+        // reading: two whole seconds is a line delivering reports seconds after the
+        // instants they name, which is the defect, and it is still far above what a
+        // working 1 Hz module can account for.
         check(Number.isFinite(diff) && Math.abs(diff) <= 2.0,
-            'the solution second is not seconds behind the PPS second',
-            `sample_clock_gps_diff=${gpsDiff} (two solution epochs is the floor;` +
-            ' the 9600-baud saturation measured -5.000 to -6.000)');
+            'the solution second is not seconds behind the second it arrived at',
+            `sample_clock_gps_diff=${gpsDiff} (the 9600-baud saturation read` +
+            ' -5.000 to -6.000)');
     }
     check(stampsUsable ? tdoaCh >= 0 : tdoaCh === -1,
         'tdoa_ch agrees with the sample clock state',
@@ -360,8 +356,8 @@ async function receiveSession(browser, freq_khz, collect_iq) {
                 //   GPS week is bigger still;
                 // - the tight absolute witness is not here at all: it is
                 //   sample_clock_gps_diff below, which compares the second the PPS
-                //   edge names with the second a GPS solution names at the receiver
-                //   itself. No sound path, no network and no host clock is in that
+                //   edge names with the second a GPS solution names, at the
+                //   receiver itself. No sound path, no network and no host clock is in that
                 //   number, so it is the one that says the grid is attached to the
                 //   right second; the spread above says the grid keeps step with it.
                 check(median <= 0.25, 'no stamped second is in the future',

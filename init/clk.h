@@ -97,11 +97,16 @@ typedef struct {
     // solution was reported over the serial port (see gps/gps.cpp's pps_task()).
     double adc_clock_base, gps_secs;
 
-    // How far the second a GPS solution names is from the second the PPS edge of
-    // the same instant names, in seconds. The stamps do not use the solution's
-    // second, but it is the only witness here that the clock the PPS timestamps
-    // come from is at the right absolute second, so the difference is reported.
-    // Invalid when there is no solution to compare, or no edge to compare it to.
+    // How far the second a GPS solution names is behind the second the
+    // receiver's own grid named at the instant that solution arrived, in seconds
+    // (negative, because late is the only direction a link can push it). The
+    // stamps do not use the solution's second, but it is the only witness here
+    // that the clock the PPS timestamps come from is at the right absolute
+    // second, so the difference is reported. Measured when the solution arrives
+    // so that the age of the solution is not charged to the serial link (see
+    // gps/gps_time.h); invalid when there is no timed solution, no PPS edge
+    // naming the grid's second, or the last solution is too old to describe the
+    // link.
     double gps_time_diff;
     bool gps_time_diff_valid;
     uint32_t gpsdo_ext_clk; // ext clock output

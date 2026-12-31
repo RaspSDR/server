@@ -277,6 +277,56 @@ static inline bool pps_edge_advance(u4_t prev_seq, double prev_sec, u4_t seq, do
 
 
 //////////////////////////////////////////////////////////////////////////////
+// ---- the witness: how current the second a solution names actually is ----
+//
+// The IQ stamps are named from the PPS edges (pps_edge_second() above), so
+// nothing inside the receiver can say whether that clock is at the right
+// absolute second: the stamps stay in step with themselves whatever it reads.
+// The one statement available that did not come from the operating system is the
+// time the GPS module puts in its own solutions, which names the same second its
+// 1PPS output is at and was computed from the satellites.
+//
+// The distance between the two has to be measured when a solution ARRIVES.
+// Measured when the next edge is read instead, the number also carries the age
+// of that solution: a module resolving once a second names second N, an edge read
+// at N+1 can only compare against N, and interleaving a sentence with the edge
+// after it makes two whole seconds the best a healthy link can do. Measured at
+// arrival, what is left is the lag of the link that carried the report, which is
+// the thing the number is for: the same receiver read 5.2-6.4 s of it with its
+// 9600 port carrying 91-100 % of its own NMEA load (TODO.txt T37).
+//
+// The arrival instant is the operating system's clock at the moment the report
+// was read off the wire. That is not the circularity it looks like: the kernel
+// timestamps the PPS edges with the same clock, so the second the stamps are
+// named in and the arrival instant are one grid, and it is that grid being
+// compared with the satellites' statement of the same instant. What licenses
+// treating the clock as the receiver's grid is exactly the test pps_task() makes
+// every second -- the edge timestamp sits within PPS_EDGE_MAX_RESIDUAL_NS of a
+// second boundary, and consecutive edges name consecutive seconds. A caller that
+// has not just passed those tests must not publish a witness at all.
+typedef struct {
+    s64_t sec;        // CLOCK_REALTIME whole seconds at the arrival
+    long nsec;        // and its nanosecond part
+} gps_arrival_t;
+
+// The second the receiver's grid names at an arrival instant, in the base the IQ
+// stamps are named in (within the GPS week, sub-second kept, because what this
+// is for is the fraction of a second a report is late by). FALSE when the instant
+// is not one: a zeroed clock, a nanosecond part out of range, or a date the
+// leap-second table does not cover.
+static inline bool gps_arrival_sec(const gps_arrival_t* at, int reported_leap, double* grid_sec) {
+    if (at == NULL || at->sec <= 0 || at->nsec < 0 || at->nsec >= 1000000000L || grid_sec == NULL)
+        return false;
+
+    // The 0.24 us a double resolves at 1.8e9 seconds is well below what this
+    // number is read to, so the sub-second part can ride along with the whole
+    // seconds here even though pps_edge_second() keeps them apart.
+    double unix_sec = (double)at->sec + (double)at->nsec / 1e9;
+
+    *grid_sec = gps_sec_in_week(unix_sec, gps_leap_sec_used(reported_leap, unix_sec));
+    return *grid_sec >= 0.0;
+}
+
 // Counting the fixes the GPS reports contribute
 //
 // The counters published as fixes=, fixes_min= and fixes_hour= are meant to say

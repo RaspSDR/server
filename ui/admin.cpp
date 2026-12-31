@@ -1092,9 +1092,10 @@ void c2s_admin(void* param) {
                 // samples being on the GPS grid, so the page is told both halves
                 // of the sample clock state as well. Same strings as /status, so
                 // the answer cannot differ between the two places.
-                // Same as /status: the difference between the second a solution
-                // names and the second the PPS edge names. null when there is
-                // nothing to compare, which is not the same as agreeing.
+                // Same as /status: how far the second a solution names is behind
+                // the second the receiver's grid named when that solution
+                // arrived. null when there is nothing to compare, which is not
+                // the same as agreeing.
                 char gps_time_diff_str[32];
                 if (clk.gps_time_diff_valid)
                     snprintf(gps_time_diff_str, sizeof(gps_time_diff_str), "%.3f", clk.gps_time_diff);

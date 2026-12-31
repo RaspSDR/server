@@ -299,7 +299,90 @@ int main() {
     REQUIRE(pps_edge_advance(298, before, 299, repeated));
     REQUIRE(!pps_edge_advance(298, before, 299, after));
 
-    // ---- the fixes= counter the server publishes ----
+    // ---- the witness: how late a GPS solution is when it arrives ----
+    //
+    // sample_clock_gps_diff= is the only outside statement that the second the
+    // IQ stamps are named in is the right one, and it is measured when a solution
+    // arrives. Before that it was measured when the next PPS edge was read, which
+    // put the age of the solution into the number: both cases are pinned here,
+    // because the second is what made a healthy receiver look seconds behind.
+    double sol_grid = gps_sec_in_week(FIX_UNIX, FIX_LEAP);
+    double grid_sec, witness;
+
+    // A report naming second N that reaches the receiver 0.2 s after the instant
+    // it names: a link doing its job, and readable as such.
+    gps_arrival_t quick = { (s64_t) FIX_UNIX, 200000000L };
+    REQUIRE(gps_arrival_sec(&quick, FIX_LEAP, &grid_sec));
+    REQUIRE(gps_sec_week_diff(sol_grid, grid_sec, &witness));
+    REQUIRE(fabs(witness + 0.2) < 1e-6);
+
+    // ... and one 5.2 s late, which is what this bench's 9600 port delivered while
+    // it carried 91-100 % of its own NMEA load (TODO.txt T37). The two readings are
+    // 26 times apart, which is the point of measuring at arrival.
+    gps_arrival_t slow = { (s64_t)(FIX_UNIX + 5.0), 200000000L };
+    REQUIRE(gps_arrival_sec(&slow, FIX_LEAP, &grid_sec));
+    REQUIRE(gps_sec_week_diff(sol_grid, grid_sec, &witness));
+    REQUIRE(fabs(witness + 5.2) < 1e-6);
+
+    // What the old comparison could not tell apart. It named the edge that
+    // followed the solution, so a solution one epoch old read -1.000 however
+    // quickly it had arrived, and a sentence landing between two edges read
+    // -2.000 on a link that was working.
+    double edge_next = gps_sec_in_week(FIX_UNIX + 1.0, FIX_LEAP);
+    double edge_after_that = gps_sec_in_week(FIX_UNIX + 2.0, FIX_LEAP);
+    REQUIRE(gps_sec_week_diff(sol_grid, edge_next, &witness));
+    REQUIRE(witness == -1.0);
+    REQUIRE(gps_sec_week_diff(sol_grid, edge_after_that, &witness));
+    REQUIRE(witness == -2.0);
+
+    // The age the staleness rule is applied to, on the same grid: how long ago
+    // the arrival was, measured against a later edge. It grows by one per edge and
+    // is what lets a published number be dropped once the report behind it has
+    // stopped being current, instead of showing a distance that grows forever.
+    double age;
+    REQUIRE(gps_sec_week_diff(edge_next, grid_sec, &age));
+    REQUIRE(fabs(age + 4.2) < 1e-6);
+
+    // A date the leap-second table does not cover, a zeroed clock, or a
+    // nanosecond part out of range is not an arrival instant, and no witness may
+    // be published from one.
+    gps_arrival_t zeroed = { 0, 0 };
+    REQUIRE(!gps_arrival_sec(&zeroed, FIX_LEAP, &grid_sec));
+    gps_arrival_t before_epoch = { 100000000, 0 };
+    REQUIRE(!gps_arrival_sec(&before_epoch, FIX_LEAP, &grid_sec));
+    gps_arrival_t bad_nsec = { (s64_t) FIX_UNIX, 1000000000L };
+    REQUIRE(!gps_arrival_sec(&bad_nsec, FIX_LEAP, &grid_sec));
+    gps_arrival_t neg_nsec = { (s64_t) FIX_UNIX, -1 };
+    REQUIRE(!gps_arrival_sec(&neg_nsec, FIX_LEAP, &grid_sec));
+    REQUIRE(!gps_arrival_sec(NULL, FIX_LEAP, &grid_sec));
+    REQUIRE(!gps_arrival_sec(&quick, FIX_LEAP, NULL));
+
+    // No solution is not a solution taken at the start of the week.
+    REQUIRE(!gps_sec_week_diff(-1.0, grid_sec, &witness));
+    REQUIRE(!gps_sec_week_diff(sol_grid, -1.0, &witness));
+
+    // A solution taken just before the week rolls over and read 0.3 s later is
+    // 0.3 s late, not 604799.7 s early.
+    double rollover_unix = GPS_UNIX_EPOCH + 2 * GPS_WEEK_SEC - 0.3;
+    double at_rollover = gps_sec_in_week(rollover_unix, gps_leap_sec(rollover_unix));
+    gps_arrival_t crossing = { (s64_t)(rollover_unix + 0.3), 0 };
+    REQUIRE(gps_arrival_sec(&crossing, 0, &grid_sec));
+    REQUIRE(grid_sec < 1.0); // wrapped into the next week
+    REQUIRE(gps_sec_week_diff(at_rollover, grid_sec, &witness));
+    REQUIRE(fabs(witness + 0.3) < 1e-6);
+
+    // Across an inserted leap second the two instants are named with different
+    // offsets, and the distance must not come out as the 18 second step. The
+    // inserted second itself is real, so the span reads one second longer than the
+    // UTC numbers differ by: that is the leap, not drift, and it lasts one second
+    // of one day.
+    double leaping = 1483228799.5;
+    double leap_sol = gps_sec_in_week(leaping, gps_leap_sec(leaping));
+    gps_arrival_t leap_arrival = { 1483228800, 200000000L };
+    REQUIRE(gps_arrival_sec(&leap_arrival, 0, &grid_sec));
+    REQUIRE(gps_sec_week_diff(leap_sol, grid_sec, &witness));
+    REQUIRE(fabs(witness + 1.7) < 1e-6);
+
     // It is meant to say how many position reports arrived. It used to be
     // incremented for every report that carried a mode, and reassigned to
     // satellites_used by every report that carried a skyview, so the number was

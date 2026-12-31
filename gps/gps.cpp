@@ -10,6 +10,7 @@
 
 #include <gps.h>
 #include <math.h>
+#include <time.h>
 #include <unistd.h>
 
 gps_t gps;
@@ -26,6 +27,14 @@ static struct gps_data_t gps_handle;
 
 static void gps_task(void* param);
 static void pps_task(void* param);
+
+// A witness is a statement about the link as it was when the report arrived.
+// Once nothing has arrived for this many seconds it describes a link that is no
+// longer there, so the published distance is dropped and the page says "none to
+// compare". Generous on purpose: it is tens of times the report period of any
+// receiver this runs against, and dropping the number too early would hide the
+// seconds of lag that are the reason for looking at it.
+#define GPS_WITNESS_MAX_AGE_S 30.0
 
 // Whether the handle below is usable. Only an open handle may be closed, and
 // only a closed one may be opened again; the retry loop does both.
@@ -67,6 +76,11 @@ static void gps_state_init() {
     gps.StatWeekSec = -1.0;
     gps.last_samp_hour = -1;
     gps.last_samp = -1;
+
+    // no edge named yet, and no solution to compare with one
+    gps.pps_grid_valid = false;
+    gps.witness_arrival_sec = -1.0;
+    gps.witness_valid = false;
 
     memset(Sats, 0xff, sizeof(Sats));
     lock_init(&gps_lock);
@@ -220,10 +234,11 @@ static void pps_task(void* param) {
             pps_edge_second(&after, &utc_sec, &residual))
             state = SAMPLE_CLOCK_OK;
 
-        // What the serial path has to say for itself, read under the lock that
-        // writes it.
+        // What the serial path reported last, read under the lock that writes
+        // it: the offset the stamps' seconds are named with, which for the
+        // reason above has to be looked up per edge rather than taken from the
+        // instant a solution happened to be taken at.
         lock_enter(&gps_lock);
-        double sol_sec = gps.StatWeekSec;
         int reported_leap = gps.leap_sec_reported;
         lock_leave(&gps_lock);
 
@@ -258,17 +273,31 @@ static void pps_task(void* param) {
         // current as the serial link that carried it, and that is not something
         // the receiver can be assumed to guarantee. It is kept as the witness
         // that the clock the PPS timestamps come from is at the right absolute
-        // second, and the distance between them is published rather than judged:
-        // how much of it to accept is the operator's call, not a threshold
-        // invented here.
-        double diff;
-        if (state == SAMPLE_CLOCK_OK && gps_sec_week_diff(sol_sec, t_rx, &diff)) {
-            clk.gps_time_diff = diff;
-            clk.gps_time_diff_valid = true;
-        }
-        else {
+        // second, and that distance is measured when a solution arrives
+        // (gps_callback), not here.
+        //
+        // Measuring it here means comparing this edge's second with the second
+        // the last solution named, which charges the age of that solution to the
+        // serial link: a module resolving once a second names second N, an edge
+        // read at N+1 can only compare against N, and interleaving a sentence
+        // with the edge after it makes two whole seconds the best a perfectly
+        // healthy link can read. That is what this field reported as -1.000,
+        // which is why nothing could be concluded from it about a link that was
+        // seconds late. What this loop does own is the two things that make the
+        // arrival comparison mean anything: whether the grid is naming seconds at
+        // all, and how old the published witness is.
+        lock_enter(&gps_lock);
+        gps.pps_grid_valid = (state == SAMPLE_CLOCK_OK);
+
+        bool witness_ok = gps.witness_valid;
+        double age;
+        if (witness_ok)
+            witness_ok = gps_sec_week_diff(t_rx, gps.witness_arrival_sec, &age) &&
+                age <= GPS_WITNESS_MAX_AGE_S;
+
+        if (!witness_ok)
             clk.gps_time_diff_valid = false;
-        }
+        lock_leave(&gps_lock);
 
         if (state == SAMPLE_CLOCK_OK) {
             prev_seq = after.seq;
@@ -336,6 +365,13 @@ static void gps_task(void* param) {
 
 static void gps_callback(struct gps_data_t* gpsdata) {
     // print_gps_data(&gps_handle);
+
+    // The instant this report reached the receiver, taken before anything else
+    // here runs. It is the arrival half of the witness below, so the only thing
+    // between the read and this call is the time it took to read it.
+    timespec arrival;
+    clock_gettime(CLOCK_REALTIME, &arrival);
+
     if (MODE_SET != (MODE_SET & gps_handle.set)) {
         // did not even get mode, nothing to see here
         gps.acquiring = false;
@@ -378,13 +414,51 @@ static void gps_callback(struct gps_data_t* gpsdata) {
             // (pps_task below), because a solution second is only as current as
             // the serial link that carried it, and on a receiver that cannot
             // carry its own sentences it arrives seconds late. What is kept here
-            // is the page's own answer and the witness pps_task compares with.
+            // is the page's own answer, and the second the witness below is
+            // measured against.
         }
         else {
             // A report with no time in it is not a solution at the start of the
             // GPS week. -1 is what the gps_time.h helpers already mean by that,
             // and it is what stops the stamp's witness comparing against a zero.
             gps.StatWeekSec = -1.0;
+            gps.witness_valid = false;
+            clk.gps_time_diff_valid = false;
+        }
+
+        // The witness, measured here rather than at the next PPS edge: how far
+        // the second this solution names is behind the second the receiver's own
+        // grid named at the instant the solution arrived (negative, the only
+        // direction a link can push it). Nothing about this loop's timing is in
+        // it, so unlike the comparison pps_task() used to make it says what it is
+        // read for -- how late the serial path is -- and it can say so to better
+        // than a whole second.
+        //
+        // Only for a report that carried a time of its own -- a skyview or a
+        // mode-only report reuses the last solution's second, and measuring that
+        // against this instant would put the age of the older solution back into
+        // the number, which is the defect this replaces.
+        //
+        // And only while this second's grid is the one the stamps are being named
+        // from: the grid is the reference, so if the edges have stopped naming
+        // seconds the comparison has no reference and is dropped rather than
+        // published as a distance measured against nothing.
+        if (d != 0) {
+            gps_arrival_t at = { arrival.tv_sec, arrival.tv_nsec };
+            double grid_sec, witness;
+
+            if (gps.pps_grid_valid &&
+                gps_arrival_sec(&at, gps_handle.leap_seconds, &grid_sec) &&
+                gps_sec_week_diff(gps.StatWeekSec, grid_sec, &witness)) {
+                clk.gps_time_diff = witness;
+                clk.gps_time_diff_valid = true;
+                gps.witness_arrival_sec = grid_sec;
+                gps.witness_valid = true;
+            }
+            else {
+                gps.witness_valid = false;
+                clk.gps_time_diff_valid = false;
+            }
         }
 
         // The offset the solution's second was named with, so the GPS page shows

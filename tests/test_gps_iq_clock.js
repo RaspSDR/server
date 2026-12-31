@@ -88,12 +88,14 @@ html = render(undefined, undefined);
 assert.match(html, /IQ sample clock<\/div>: unknown/);
 assert.match(html, /GPS second<\/div>: unknown/);
 
-// The third piece is the distance between the second the PPS edge names and the
-// one a solution names. The stamps are built from the first, so this is the
-// witness that the clock underneath them is at the right absolute second, and a
-// serial link that cannot carry its receiver's sentences shows up here as seconds
-// of lag while both halves above stay locked. Measured on the bench at 9600 baud:
-// -5.4 s, with sample_clock= and sample_clock_gps= both locked.
+// The third piece is the distance between the second a solution names and the
+// second the receiver's own grid named when that solution arrived. The stamps are
+// built from the grid, so this is the witness that the clock underneath them is
+// at the right absolute second, and it is measured on arrival so the only thing
+// it can report is how late the path that carried the report was. A serial link
+// that cannot carry its receiver's sentences shows up here as seconds of lag
+// while both halves above stay locked; measured on the bench at 9600 baud with
+// sample_clock= and sample_clock_gps= both locked: -5.4 s.
 html = render('locked', 'locked', -0.004);
 assert.deepStrictEqual(badge(html, 'GPS solution second'),
     { classes: ['w3-round-xlarge', 'w3-padding-LR-6', 'w3-green', 'w3-show-span'], value: '-0.004 s' });

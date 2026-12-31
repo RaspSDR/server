@@ -156,6 +156,22 @@ typedef struct {
 
     double StatWeekSec, StatDaySec;
     int StatDay; // 0 = Sunday
+
+    // Whether the grid the IQ stamps are named in can be believed as of the last
+    // PPS edge pps_task() looked at: that edge's timestamp sat near a second
+    // boundary, and consecutive edges have been naming consecutive seconds.
+    // Written by pps_task, read by the witness the solution reports are compared
+    // with below -- the witness is measured against this grid, so without it
+    // there is nothing to measure against.
+    bool pps_grid_valid;
+
+    // The last witness: the grid second the solution arrived at, and whether
+    // anything has published a distance for it. pps_task() drops the published
+    // number once this is older than GPS_WITNESS_MAX_AGE_S, so a link that has
+    // gone silent says "none to compare" rather than showing a distance that
+    // grows by one second for every second nobody listens.
+    double witness_arrival_sec;
+    bool witness_valid;
     double StatLat, StatLon, StatAlt, sgnLat, sgnLon;
     char StatNS, StatEW;
     signed delta_tLS, delta_tLSF;

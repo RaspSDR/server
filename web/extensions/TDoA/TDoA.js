@@ -526,7 +526,14 @@ function tdoa_start_cb(path, cb_param, first)
 		tdoa.running = false;
 		tdoa_progress_stop();
 		tdoa.report = rep;
-		tdoa.note = rep.ok? '' : (rep.stage +': '+ rep.reason);
+		// A run that was cut short still resolves with a position, and the position
+		// is not marked as partial anywhere in the numbers: rep.notes is what says
+		// the window was shortened, so it goes on the note line whatever rep.ok is.
+		var why = rep.ok? '' : (rep.stage +': '+ rep.reason);
+		var notes = rep.notes || [];
+		if (notes.length)
+			why = why? why +' | '+ notes.join('; ') : notes.join('; ');
+		tdoa.note = why;
 		tdoa_render();
 		if (!rep.ok)
 			console.log('tdoa: refused at '+ rep.stage +': '+ rep.reason);
@@ -543,7 +550,12 @@ function tdoa_stop_cb(path, cb_param, first)
 	if (!tdoa.running)
 		return;
 	tdoa.panel.stop();		// closes the sockets; the run's promise resolves with what is there
+	// Say it, and stop looking like a collection is still running, before the
+	// sockets finish closing: the promise resolves a few hundred ms later, and until
+	// then the page would show a spinner and no reason for the numbers that follow.
 	tdoa.note = 'stopped';
+	tdoa_progress_stop();
+	tdoa_render();
 }
 
 function tdoa_clear_cb(path, cb_param, first)

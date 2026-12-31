@@ -395,6 +395,37 @@ test('a second click on Start cannot spend the channels twice', () => {
     p.tdoa_progress_stop();
 });
 
+// A collection the operator stopped produces the same kind of numbers as one that
+// finished -- same fix, same error bars, fewer samples -- so the note line is the
+// only thing on the page that tells them apart. It has to appear when Stop is
+// pressed, not when the last socket closes, and the report that arrives afterwards
+// has to keep saying it even when its answer came back ok.
+test('a run the operator stopped says so on the page, and keeps saying it', async () => {
+    const p = page();
+    open_panel(p, 'lat=47 lon=8 gps=9');
+    p.tdoa.panel.can_start = () => null;
+    p.tdoa.panel.valid = () => [1, 2, 3];
+    let finish;
+    p.tdoa.panel.start = () => new Promise(res => { finish = res; });
+    p.tdoa.panel.stop = () => {};
+
+    p.tdoa_start_cb();
+    assert.strictEqual(p.tdoa.running, true);
+    assert.ok(p.tdoa.progress_timer, 'the run has a progress timer for the page to stop');
+
+    p.tdoa_stop_cb();
+    assert.strictEqual(p.tdoa.progress_timer, null, 'the spinner kept spinning after Stop');
+    assert.match(p.tdoa.note, /stopped/, 'the stop was not written down until the sockets closed');
+    assert.match(p.__html('id-tdoa-note'), /stopped/, 'the note was set without being rendered');
+
+    // the run resolves with a usable position, which is the case that looks finished
+    finish({ ok: true, stage: 'done', reason: '', notes: ['stopped by the operator'], stations: [], fix: null });
+    await new Promise(res => setImmediate(res));
+    assert.strictEqual(p.tdoa.running, false);
+    assert.match(p.tdoa.note, /stopped by the operator/, p.tdoa.note);
+    assert.match(p.__html('id-tdoa-note'), /stopped by the operator/);
+});
+
 test('closing the panel closes the streams it opened on other receivers', () => {
     const p = page();
     open_panel(p, 'lat=47 lon=8 gps=9');

@@ -680,13 +680,40 @@ test('two transmitters in one session come back as an ambiguous answer, not a ch
 
 test('stopping a collection leaves the panel startable again', async () => {
     const sc = scenario(trio());
-    await run(sc);
+    const first = await run(sc);
+    // the arrays the panel builds live in the vm's realm, so these assertions ask
+    // the length and the text rather than comparing array identity
+    assert.strictEqual(first.notes.length, 0, `a run nobody interrupted reported ${JSON.stringify(first.notes)}`);
+
+    // Closing the panel, or pressing Stop a moment too late, reaches stop() after the
+    // collection has already finished. That interrupts nothing, so it must not be
+    // written down as if it had: the note is a claim about the run, and a report that
+    // makes it falsely is worse than one that omits it.
     sc.p.stop();
     assert.strictEqual(sc.p.running, false);
     assert.strictEqual(sc.p.can_start(), null);
-    assert.ok(sc.p.notes.includes('stopped by the operator'));
+    assert.strictEqual(sc.p.notes.length, 0, JSON.stringify(sc.p.notes));
+
     const rep = await run(sc);
     assert.ok(rep.ok, rep.reason);
+    assert.strictEqual(rep.notes.length, 0, "a fresh run inherited an earlier run's note");
+});
+
+// A collection the operator stops resolves with the numbers its shorter window
+// supports, and those numbers are indistinguishable from a complete run: same fix,
+// same error bars, fewer samples. The interruption has to arrive in the report, not
+// only in panel state the page cannot read.
+test('a collection stopped mid-run carries the reason it is shorter', async () => {
+    const sc = scenario(trio());
+    const running = sc.p.start({ collect_s: 2, status_poll_s: 1 });
+    sc.p.stop();        // the Stop button, sockets still open
+    sc.p.stop();        // and closing the panel while they are coming down
+    const rep = await running;
+    const stops = (rep.notes || []).filter(n => /stopped by the operator/.test(n));
+    assert.strictEqual(stops.length, 1, `notes for a twice-stopped run: ${JSON.stringify(rep.notes)}`);
+    assert.ok(rep.stations.length, 'the shortened run still reports its stations');
+    assert.strictEqual(JSON.stringify(sc.p.report().notes), JSON.stringify(rep.notes),
+        'the report a later read gives matches the run');
 });
 
 test('a stream whose sample rate cannot be measured leaves the group and says so', async () => {

@@ -352,6 +352,11 @@ function tdoa_panel_new(dep, cfg)
 		p.result = null;
 		p.fix = null;
 		p.aligned = 0;
+		// Notes belong to the run: they are the report's record of what happened to
+		// this window (an operator stop, and any future one), so carrying an earlier
+		// run's interruption into a later report would claim an interruption that did
+		// not happen.
+		p.notes = [];
 		p.started_ms = dep.now();
 		p.finished_ms = null;
 
@@ -397,9 +402,15 @@ function tdoa_panel_new(dep, cfg)
 
 	p.stop = function()
 	{
+		var was_running = p.running;
 		if (p.group) p.group.stop();
 		p.running = false;
-		p.notes.push('stopped by the operator');
+		// Two rules keep this note worth reading. It is only added to a run that was
+		// actually under way: closing the panel after a collection finished did not
+		// interrupt anything. And it is added once, because Stop followed by closing
+		// the panel reaches here twice while the sockets are still coming down.
+		if (was_running && p.notes.indexOf('stopped by the operator') < 0)
+			p.notes.push('stopped by the operator');
 		return p;
 	};
 
@@ -470,7 +481,13 @@ function tdoa_panel_new(dep, cfg)
 			fix: f,
 			span: (p.result && p.result.span)? { overlap_s: p.result.span.overlap_s, t0: p.result.span.t0, t1: p.result.span.t1 } : null,
 			group_refuse: (p.result && !p.result.ok)? p.result.accept : null,
-			elapsed_ms: (p.started_ms !== null && p.finished_ms !== null)? p.finished_ms - p.started_ms : null
+			elapsed_ms: (p.started_ms !== null && p.finished_ms !== null)? p.finished_ms - p.started_ms : null,
+			// A collection the operator stopped answers with the numbers its shorter
+			// window supports, and those numbers look exactly like a finished run:
+			// same fix, same error bars, fewer samples. The panel-level notes are the
+			// only record that the window was cut short, so they are part of the
+			// report -- not just internal state the page cannot see.
+			notes: p.notes.slice(0)
 		};
 	};
 

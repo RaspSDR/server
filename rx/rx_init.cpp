@@ -285,6 +285,13 @@ void update_vars_from_config(bool called_at_init) {
     cfg_default_int("ext_ADC_freq", 0, &update_cfg);
     cfg_default_int("ADC_clk2_corr", ADC_CLK_CORR_CONTINUOUS, &update_cfg);
 
+    // Kept deliberately, and published unchanged in /status. It named this receiver
+    // to the upstream TDoA service, which no longer exists here: the browser panel
+    // needs nothing from it, and which receivers to sample is the operator's list.
+    // What it is now is the owner's own name for the station, on the same page as
+    // tdoa_ch= and the sample clock state, for anyone reading /status. Third-party
+    // parsers read the line, so it stays; nothing in this server infers anything
+    // from its value.
     cfg_default_string("tdoa_id", "", &update_cfg);
     cfg_default_int("tdoa_nchans", -1, &update_cfg);
     cfg_default_int("ext_api_nchans", -1, &update_cfg);

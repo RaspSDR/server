@@ -545,6 +545,16 @@ reaches the tool. **The raise itself, and the before/after byte-load numbers T37
 is judged by, are still owed to a module that answers.** The model in
 `tests/fake_atgm336h.py` is what pins them meanwhile.
 
+The boot itself was checked after putting the service into the card's apkovl
+(`lbu add` the three paths and `lbu commit`, which is what the image build does):
+the service runs, `gps-link[1829]` logs its verdict, and gpsd is started after it
+with the rate that file named. That ~20 s is a real boot cost -- in the observed
+boot the probe was still scanning while chronyd stepped the system clock, the RTC
+having no battery, from a 1970s-era value by 86,176,305 seconds. Which is the
+other reason measurement windows have to come from `/proc/uptime`: a window timed
+from the wall clock does not merely lose a second of granularity there, it spans a
+step of 2.7 years.
+
 Writing target-side serial code by hand has three traps here, all measured on the
 receiver. There is no `bash`, `python3` or `socat` on the target and the card is
 FAT with no executable bit, so this runs as POSIX `sh /media/mmcblk0p1/...` under
@@ -556,7 +566,7 @@ the clock checked every four reads a 2 s window measured 4.16 s at 115200 and
 1.7 s at 38400, which is how the byte rate stopped meaning the interval it named;
 `min 0 time 2` with a clock check on every read measures 2100 ms. Time windows
 from `/proc/uptime`, not `date +%s`: one-second granularity turns a 2 s window
-into 1 s or 3 s.
+into 1 s or 3 s, and at boot the wall clock is not even monotonic.
 
 gpsd 3.25 tells its clients nothing about that speed -- `VERSION` and `DEVICELIST`
 arrive, `DEVICE_SET` never does -- so `devconfig_t.baudrate` is unreachable from

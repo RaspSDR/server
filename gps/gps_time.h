@@ -275,3 +275,43 @@ static inline bool pps_edge_advance(u4_t prev_seq, double prev_sec, u4_t seq, do
     return gps_sec_week_diff(sec, prev_sec, &diff) && diff == 1.0;
 }
 
+
+//////////////////////////////////////////////////////////////////////////////
+// Counting the fixes the GPS reports contribute
+//
+// The counters published as fixes=, fixes_min= and fixes_hour= are meant to say
+// how many position reports arrived. They did not count that. Every report
+// incremented the running total -- including the ones an acquiring receiver
+// makes when it has a mode but no position -- and any report carrying a skyview
+// overwrote the total with satellites_used, so the published "fixes" was a
+// satellite count that had subsequently been added to: a receiver with ten
+// satellites in view reported about ten fixes whatever it had resolved.
+//
+// The rule lives here, and the only write of the total is the one below, so a
+// number that is not a count of fixes cannot re-base it.
+
+// What gpsd calls a report in which the receiver has not fixed: MODE_NO_FIX.
+// Named here rather than taken from libgps so this header stays usable without
+// it (tests/test_gps_time.cpp includes no GPS library).
+#define GPS_FIX_MODE_NO_FIX 0
+
+// Whether a report states a position. A report with a mode but no fix -- what an
+// acquiring receiver sends -- is not one, and neither is a skyview on its own.
+static inline bool gps_report_is_fix(int fix_mode, bool position_reported) {
+    return position_reported && fix_mode > GPS_FIX_MODE_NO_FIX;
+}
+
+// Apply one report to the counters. A null pointer is a counter the caller does
+// not keep. The per-minute and per-hour increments are counted with the total
+// because a rate has to be a rate of the same thing the total counts.
+static inline void gps_fix_counted(u4_t* total, u4_t* per_min_incr, u4_t* per_hour_incr, bool carried_fix) {
+    if (!carried_fix)
+        return;
+
+    if (total != NULL)
+        (*total)++;
+    if (per_min_incr != NULL)
+        (*per_min_incr)++;
+    if (per_hour_incr != NULL)
+        (*per_hour_incr)++;
+}

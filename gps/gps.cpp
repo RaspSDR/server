@@ -434,7 +434,6 @@ static void gps_callback(struct gps_data_t* gpsdata) {
         gps.tracking = gps_handle.satellites_visible;
         gps.good = gps_handle.satellites_visible;
         gps.sats_used = gps_handle.satellites_used;
-        gps.fixes = gps_handle.satellites_used;
         memset(gps.shadow_map, 0, sizeof(gps.shadow_map));
         memset(gps.ch, 0, sizeof(gps.ch));
         int i;
@@ -475,9 +474,12 @@ static void gps_callback(struct gps_data_t* gpsdata) {
         }
     }
 
-    gps.fixes++;
-    gps.fixes_min_incr++;
-    gps.fixes_hour_incr++;
+    // What the published "fixes" counts: reports that stated a position. It used
+    // to be incremented for every report that had a mode at all, and reassigned to
+    // satellites_used by every report that had a skyview, so it was neither a count
+    // nor the satellite count -- see gps/gps_time.h.
+    gps_fix_counted(&gps.fixes, &gps.fixes_min_incr, &gps.fixes_hour_incr,
+        gps_report_is_fix(gps_handle.fix.mode, LATLON_SET == (LATLON_SET & gps_handle.set)));
 
     // at startup immediately indicate first solution
     if (gps.fixes_min == 0) gps.fixes_min++;

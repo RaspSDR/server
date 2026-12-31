@@ -299,6 +299,41 @@ int main() {
     REQUIRE(pps_edge_advance(298, before, 299, repeated));
     REQUIRE(!pps_edge_advance(298, before, 299, after));
 
+    // ---- the fixes= counter the server publishes ----
+    // It is meant to say how many position reports arrived. It used to be
+    // incremented for every report that carried a mode, and reassigned to
+    // satellites_used by every report that carried a skyview, so the number was
+    // neither a count of fixes nor a satellite count: a receiver with ten
+    // satellites in view reported about ten fixes however long it had been running.
+    REQUIRE(!gps_report_is_fix(GPS_FIX_MODE_NO_FIX, true));   // mode, no position
+    REQUIRE(!gps_report_is_fix(GPS_FIX_MODE_NO_FIX, false));  // a skyview on its own
+    REQUIRE(gps_report_is_fix(GPS_FIX_MODE_NO_FIX + 1, true));
+    REQUIRE(gps_report_is_fix(GPS_FIX_MODE_NO_FIX + 3, true));
+
+    u4_t total = 0, min_incr = 0, hour_incr = 0;
+
+    // an acquiring receiver: reports, modes, no position. Nothing counts.
+    for (int i = 0; i < 60; i++)
+        gps_fix_counted(&total, &min_incr, &hour_incr, gps_report_is_fix(GPS_FIX_MODE_NO_FIX, true));
+    REQUIRE(total == 0);
+    REQUIRE(min_incr == 0);
+    REQUIRE(hour_incr == 0);
+
+    // reports that do state a position, and the counters move together: the
+    // per-minute and per-hour rates are rates of what the total counts
+    for (int i = 0; i < 5; i++)
+        gps_fix_counted(&total, &min_incr, &hour_incr, gps_report_is_fix(GPS_FIX_MODE_NO_FIX + 2, true));
+    REQUIRE(total == 5);
+    REQUIRE(min_incr == 5);
+    REQUIRE(hour_incr == 5);
+
+    // the total has no other writer: nothing a report carries besides a fix can
+    // move it, and a caller that does not keep a rate can leave those out
+    gps_fix_counted(&total, NULL, NULL, true);
+    REQUIRE(total == 6);
+    gps_fix_counted(&total, NULL, NULL, false);
+    REQUIRE(total == 6);
+
     printf("PASS gps_time\n");
     return 0;
 }

@@ -262,40 +262,91 @@ assert(!install[1].includes('--no-cache'),
 //
 
 const allowed = [ 'config', 'update', 'packages' ];   // operator data and the update area
-const bitstream = /^websdr_[a-z]+\.bit$/;             // loaded through /dev/xdevcfg at start
+// The two spellings the loader uses: zynq/peri.cpp formats the name from the
+// variant chosen at startup, so in the source it is websdr_%s.bit.
+const bitstream = /^websdr_([a-z]+|%s)\.bit$/;        // loaded through /dev/xdevcfg at start
+
+// Code, not everything with a text suffix: the tree also carries corpora
+// (extensions/FT8/ft8_lib/test/FT8.test.txt), upstream notes (rx/fldigi/readme.txt)
+// and the maintainer's own untracked notes at the top level (TODO.txt, ISSUES.txt),
+// all of which quote the paths this check is about without using them.
+const is_source = name => /\.(c|cpp|h|sh|js)$/.test(name) || name === 'CMakeLists.txt';
+
+// The directories this repository's own programs live in, and the source files
+// beside them. This is deliberately not "everything under .".
+//
+// It used to be, and the arm-target-build job turned that into a failure that
+// said nothing about the receiver: that job keeps the Alpine root inside the
+// checkout (ALPINE_ROOT=$GITHUB_WORKSPACE/alpine-root), so the walk reached
+// alpine-root/etc/init.d/functions.sh -- a symlink that only resolves inside
+// that root -- and the check died with ENOENT reading someone else's filesystem.
+// Anything may land in a source tree; the set of directories whose card paths are
+// this repository's business is a list, not a discovery.
+const first_party = [ 'app', 'extensions', 'gps', 'hpsdr', 'init', 'native', 'net', 'rx',
+    'si5351', 'support', 'tests', 'tools', 'ui', 'unix_env', 'update', 'zynq' ];
+
+// A directory listed here and absent from the checkout would quietly shrink the
+// scan, which is the direction that hides a regression rather than showing it.
+for (const dir of first_party)
+    assert(fs.existsSync(dir), `${dir} is no longer in the tree: the card-path check stopped scanning it`);
 
 function sources(dir, out = [])
 {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (entry.name === 'build' || entry.name.startsWith('build-') || entry.name === 'node_modules' ||
-            entry.name === 'pkgs' || entry.name === 'externals' || entry.name === 'web' ||
-            entry.name === 'packaging' || entry.name.startsWith('.') || entry.name === 'data')
-            continue;
         const full = path.join(dir, entry.name);
         if (entry.isDirectory())
             sources(full, out);
-        else if (/\.(c|cpp|h|txt|sh|js)$/.test(entry.name))
+        // isFile(), not "not a directory": a dangling symlink is the second way
+        // this check dies on something that is not source
+        else if (entry.isFile() && is_source(entry.name))
             out.push(full);
     }
     return out;
 }
 
-const offenders = [];
-for (const file of sources('.')) {
-    const text = read(file);
+const scanned = first_party.map(dir => sources(dir));
+scanned.push(fs.readdirSync('.', { withFileTypes: true })
+    .filter(e => e.isFile() && (is_source(e.name) || /\.json$/.test(e.name)))
+    .map(e => e.name));
+
+function card_paths(file, text)
+{
+    const found = [];
     for (const line of text.split('\n')) {
-        for (const match of line.matchAll(/\/media\/mmcblk0p1([A-Za-z0-9_.*%-]*)/g)) {
-            const rest = match[1].replace(/^\/+/, '');
+        // The first path segment has to be inside the capture. Written with a
+        // class that excludes the separator, this matched the mount point and
+        // nothing after it, so every real case -- a program path under the mount
+        // -- took the bare-mount-point branch below and the check passed having
+        // looked at nothing.
+        for (const match of line.matchAll(/\/media\/mmcblk0p1(\/[A-Za-z0-9_.*%/-]*)?/g)) {
+            const rest = (match[1] || '').replace(/^\/+/, '');
             if (rest === '')
-                continue;   // the mount point itself: remount, update root
+                continue;           // the mount point itself: remount, update root
             const head = rest.split('/')[0];
             if (allowed.includes(head) || bitstream.test(head))
                 continue;
-            offenders.push(file + ': ' + line.trim());
+            found.push(file + ': ' + line.trim());
         }
     }
+    return found;
 }
 
+// That bug is why these four assertions exist. A scan that matches nothing looks
+// exactly like a scan that found nothing, and this one passed for every program
+// path in the tree until the walk was widened. The mount point is spelled by
+// concatenation here so this file does not become an offender of its own check.
+const card = '/media/' + 'mmcblk0p1';
+assert.deepStrictEqual(card_paths('self.cpp', `execlp("${card}/acarsdec", "acarsdec", NULL);`),
+    [ 'self.cpp: execlp("' + card + '/acarsdec", "acarsdec", NULL);' ],
+    'the card-path scan no longer reports a program read off the card');
+assert.deepStrictEqual(card_paths('self.cpp', `mount -o remount,ro ${card}`), [],
+    'the card-path scan reports the mount point itself');
+assert.deepStrictEqual(card_paths('self.cpp', `cp -f ${card}/config/websdr.json /root/config/`), [],
+    'the card-path scan reports operator configuration, which does belong on the card');
+assert.deepStrictEqual(card_paths('self.cpp', `cat ${card}/websdr_hf.bit > /dev/xdevcfg`), [],
+    'the card-path scan reports the FPGA bitstreams, which the driver loads');
+
+const offenders = scanned.flat().flatMap(file => card_paths(file, read(file)));
 assert.deepStrictEqual(offenders, [], 'a program or file outside the package is read from the card:\n' + offenders.join('\n'));
 
 console.log('package_paths: OK (%d files in the package, DIR_BIN=%s)', packaged.length, dir_bin);

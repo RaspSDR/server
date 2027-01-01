@@ -43,6 +43,8 @@ Boston, MA  02110-1301, USA.
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
+#include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -77,6 +79,39 @@ static const char* update_root()
 static std::string update_dir()
 {
     return std::string(update_root()) + "/update";
+}
+
+// Where the card keeps the package the next boot installs. The card survives a
+// reboot and is mounted read-only before anything runs; the RAM disk that holds
+// every program on this receiver does not survive it.
+static std::string package_dir()
+{
+    return std::string(update_root()) + "/packages";
+}
+
+// The directory the package's own paths are relative to. On the receiver that
+// is "/", because the service it carries belongs in the real /etc that the boot
+// reads back from the card; a native harness is confined to its update root and
+// gets the same tree one level down.
+static std::string package_root_dir()
+{
+#ifdef NATIVE_HARNESS
+    return update_root();
+#else
+    return "/";
+#endif
+}
+
+// The binary an installed system would run. On the receiver that is the file the
+// web888-server package owns; the harness installer writes into the update root
+// it is allowed to write, which is where its comparison has always been made.
+static std::string installed_binary()
+{
+#ifdef NATIVE_HARNESS
+    return std::string(update_root()) + "/websdr.bin";
+#else
+    return std::string(DIR_BIN) + "/websdr.bin";
+#endif
 }
 
 static const char* update_api_base()
@@ -120,7 +155,7 @@ static void update_restart_required_refresh()
 {
     char running_digest[65], installed_digest[65];
     update_restart_required = sha256_file("/proc/self/exe", running_digest) &&
-                              sha256_file((std::string(update_root()) + "/websdr.bin").c_str(), installed_digest) &&
+                              sha256_file(installed_binary().c_str(), installed_digest) &&
                               strcmp(running_digest, installed_digest) != 0;
 }
 
@@ -263,9 +298,144 @@ static bool update_dir_create()
     return false;
 }
 
-static int update_build(conn_t* conn, bool report, const release_t& release)
+// apk and lbu are programs the receiver has and the machine running a native
+// test does not, so the steps marked as needing them are skipped in the
+// harness. The file steps still run, and they are the ones that decide what an
+// update leaves on the card for the next boot.
+static bool run_apk_steps(const std::vector<apk_step_t>& steps)
 {
-    sd_enable(true);
+    for (const auto& step : steps) {
+#ifdef NATIVE_HARNESS
+        if (step.needs_target) {
+            lprintf("UPDATE: native harness does not run '%s'\n", step.command.c_str());
+            continue;
+        }
+#endif
+        lprintf("UPDATE: %s\n", step.command.c_str());
+
+        int status = system(step.command.c_str());
+        if (status != 0) {
+            lprintf("UPDATE: '%s' failed (status %d)\n", step.command.c_str(), status);
+            fail_reason = FAIL_INSTALL;
+            return false;
+        }
+    }
+    return true;
+}
+
+// The scripts the receiver's boot reads out of /etc, as the CMake build of the
+// same files put them into this binary (web888_apkovl_services.cpp). They travel
+// with the server because the update is the only thing that can reach a receiver
+// whose card image predates them, and it cannot get them from the card (nothing
+// there has a version) or out of the downloaded package (a running server does not
+// unpack payloads, and a service that only appears when the package is installed
+// during a boot is a service openrc never starts).
+
+// Write each script beside where it belongs; renaming them into place is a set of
+// steps that follows. Written under the same directory because a rename only
+// stays atomic within one filesystem, and /etc is a RAM disk whose contents an
+// update saves onto the card: a half-written file there is a half-written file the
+// next boot reads, and it is the one file that boot needs in order to have a
+// receiver at all.
+static bool write_apkovl_services()
+{
+    for (int i = 0; kiwi_apkovl_services[i].text != NULL; i++) {
+        const apkovl_service_t& service = kiwi_apkovl_services[i];
+        const std::string staged = apkovl_service_staged_file(package_root_dir(), service.path);
+
+        FILE* fp = fopen(staged.c_str(), "w");
+        if (fp == NULL) {
+            lprintf("UPDATE: unable to write %s: %s\n", staged.c_str(), strerror(errno));
+            fail_reason = FAIL_INSTALL;
+            return false;
+        }
+
+        const size_t len = strlen(service.text);
+        bool ok = (fwrite(service.text, 1, len, fp) == len);
+        if (fclose(fp) != 0)
+            ok = false;
+
+        if (!ok) {
+            lprintf("UPDATE: %s was not written in full\n", staged.c_str());
+
+            // including the ones this loop already wrote: none of them is in
+            // place, and a leftover copy next to a script the boot reads is a
+            // file an operator has to notice and delete
+            for (int done = 0; done <= i; done++)
+                unlink(apkovl_service_staged_file(package_root_dir(), kiwi_apkovl_services[done].path).c_str());
+
+            fail_reason = FAIL_INSTALL;
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// A release that is an apk package replaces the package on the card and stops
+// there. Nothing is unpacked and nothing is installed into the running system:
+// the reboot that follows installs it, which is the same way every other program
+// on this receiver arrives -- the RAM disk is rebuilt at every boot from the
+// packages the card carries.
+static int build_package(conn_t* conn, bool report, const release_t& release)
+{
+    if (!update_dir_create())
+        return EXIT_FAILURE;
+
+    if (!download_release(conn, report, release)) {
+        fail_reason = FAIL_DOWNLOAD;
+        return EXIT_FAILURE;
+    }
+
+    // release_parse() only accepts a name shaped like a package, so the name the
+    // boot service globs for is always there by now. It is used to prune the
+    // version this one replaces, which is why it has to be the name and not a
+    // guess.
+    const std::string package_name = apk_package_name(release.filename);
+    if (package_name.empty()) {
+        lprintf("UPDATE: %s is not a package name\n", release.filename.c_str());
+        fail_reason = FAIL_VERSION;
+        return EXIT_FAILURE;
+    }
+
+    apk_install_t install;
+    install.archive = update_dir() + "/" + release.filename;
+    install.package_dir = package_dir();
+    install.root_dir = package_root_dir();
+    install.package_name = package_name;
+    install.filename = release.filename;
+
+    // Before the package is put where the boot will find it: a card that carries
+    // a package and nothing that installs it boots into a receiver that is not
+    // there, so this is done first and saved first. On an image built with the
+    // package this normally changes nothing and costs nothing, because the
+    // service and its runlevel link are already what they should be.
+    if (apkovl_services_need_change(install.root_dir)) {
+        if (report) report_progress(conn, "Installing the services that apply the package at boot");
+        if (!write_apkovl_services())
+            return EXIT_FAILURE;
+        if (!run_apk_steps(apkovl_service_enable_steps(install.root_dir)))
+            return EXIT_FAILURE;
+    }
+
+    if (report) report_progress(conn, "Installing release package to the card");
+    if (!run_apk_steps(package_publish_steps(install)))
+        return EXIT_FAILURE;
+
+    // The process answering this request is still the one that booted, and the
+    // package now on the card is newer, so a reboot is required -- the file
+    // comparison the image path uses cannot see it, because nothing in the
+    // running system was written. update_init() clears it on the next boot, when
+    // the binary this process is running is the one /usr/bin has.
+    update_restart_required = true;
+    return EXIT_SUCCESS;
+}
+
+// A release that is a whole card image is written onto the card, the only place
+// from which it can be read: by the operator rewriting the card, or by the
+// initramfs unpacking it at the next boot.
+static int build_card_image(conn_t* conn, bool report, const release_t& release)
+{
     int status = EXIT_FAILURE;
     std::string archive = update_dir() + "/" + release.filename;
     std::string sd_image_archive = std::string(update_root()) + "/" + release.filename;
@@ -279,7 +449,7 @@ static int update_build(conn_t* conn, bool report, const release_t& release)
         if (report) report_progress(conn, "Using verified release package from SD card");
     } else {
         if (!update_dir_create())
-            goto exit;
+            return EXIT_FAILURE;
 
         if (!download_release(conn, report, release)) {
             fail_reason = FAIL_DOWNLOAD;
@@ -296,7 +466,6 @@ static int update_build(conn_t* conn, bool report, const release_t& release)
         goto exit;
     }
     if (report) report_progress(conn, "Installing release to SD card (preserving config)");
-    if (report) report_progress(conn, "Installing release to SD card (preserving config)");
     if (system(install_command.c_str()) != 0) {
         lprintf("UPDATE: unable to extract release archive\n");
         fail_reason = FAIL_INSTALL;
@@ -306,6 +475,16 @@ static int update_build(conn_t* conn, bool report, const release_t& release)
     update_restart_required_refresh();
     status = EXIT_SUCCESS;
 exit:
+    return status;
+}
+
+static int update_build(conn_t* conn, bool report, const release_t& release)
+{
+    sd_enable(true);
+
+    int status = is_apk_release_filename(release.filename)?
+        build_package(conn, report, release) : build_card_image(conn, report, release);
+
     sd_enable(false);
     return status;
 }

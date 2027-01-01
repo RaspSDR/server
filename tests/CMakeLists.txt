@@ -212,9 +212,14 @@ add_executable(test_rx_dsp ${CMAKE_CURRENT_SOURCE_DIR}/test_rx_dsp.cpp
 target_include_directories(test_rx_dsp PRIVATE ${KIWI_INCLUDE_DIRS} ${FFTW3_INCLUDE_DIRS})
 add_test(NAME rx_dsp COMMAND test_rx_dsp)
 
+# the generated file is in this target so the test sees the scripts the server
+# would actually write: the table in update_release.cpp names one symbol per
+# packaging/apkovl/etc/init.d file, and an empty or missing one is an update that
+# writes a broken startup script onto a card
 add_executable(test_update_release ${CMAKE_CURRENT_SOURCE_DIR}/test_update_release.cpp
     "${UPSTREAM_DIR}/net/update_release.cpp"
-    "${UPSTREAM_DIR}/init/jsmn_ext.cpp")
+    "${UPSTREAM_DIR}/init/jsmn_ext.cpp"
+    "${PROJECT_BINARY_DIR}/web888_apkovl_services.cpp")
 target_include_directories(test_update_release PRIVATE
     "${UPSTREAM_DIR}"
     "${UPSTREAM_DIR}/net"
@@ -267,6 +272,17 @@ if(PYTHON3_COMMAND)
             --corpus "${UPSTREAM_DIR}/tests/fixtures/cw"
             --max-cer 0.05
     )
+    # packaging/mkapk.py has to write the archive the way apk-tools reads it:
+    # section layout, datahash over the compressed member, per-file checksums.
+    # There is no apk on the build host, so this is what stands between a
+    # packaging change and a receiver that comes back with no receiver.
+    add_test(
+        NAME package_format
+        COMMAND ${PYTHON3_COMMAND} "${UPSTREAM_DIR}/tests/test_package_format.py"
+    )
+    set_tests_properties(package_format PROPERTIES
+        WORKING_DIRECTORY "${UPSTREAM_DIR}")
+
     add_test(
         NAME bayes_hsmm_stream
         COMMAND ${PYTHON3_COMMAND}
@@ -332,6 +348,21 @@ add_test(
 set_tests_properties(js_test_gps_link_config PROPERTIES
     WORKING_DIRECTORY "${UPSTREAM_DIR}"
     SKIP_REGULAR_EXPRESSION "SKIP:")
+endif()
+
+# tests/test_package_paths.js pins the install paths of the web888-server package
+# (packaging/build-apk.sh) against the paths the server compiles in
+# (DIR_BIN/ACARSDEC_BIN in CMakeLists.txt, the dumphfdl exec in
+# extensions/HFDL/HFDL.cpp) and against the start scripts the package carries.
+# The two sides only ever meet on a receiver, so a drift between them is a
+# receiver that starts and cannot decode; this is what catches it without one.
+if(NODE_COMMAND)
+add_test(
+    NAME js_test_package_paths
+    COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/test_package_paths.js
+)
+set_tests_properties(js_test_package_paths PROPERTIES
+    WORKING_DIRECTORY "${UPSTREAM_DIR}")
 endif()
 
 # The device check drives a physical receiver, so it is not part of the default

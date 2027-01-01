@@ -268,13 +268,22 @@ const file = name => path.join(root, name);
 const exists = name => fs.existsSync(file(name));
 const downloads = () => fixture.stats.primary + fixture.stats.mirror;
 
-function assertInstalled(date, reboots = 0) {
+async function assertInstalled(date, reboots = 0) {
     assert.strictEqual(fs.readFileSync(file('websdr.bin'), 'utf8'), `binary ${date}\n`);
     assert.strictEqual(fs.readFileSync(file('release-marker.txt'), 'utf8'), date);
     assert.strictEqual(fs.readFileSync(file('config/sentinel.conf'), 'utf8'), 'local configuration\n');
     assert.strictEqual(exists('reboots') ? fs.readFileSync(rebootEvents, 'utf8') : '',
         'reboot\n'.repeat(reboots));
     if (reboots) {
+        // The reboot is seen here through a file the server writes, and the
+        // install that precedes it through a pipe this process reads. They are
+        // not synchronized: a run on 2027-01-01 failed this assert because the
+        // reboot event was already on disk when the line saying the build
+        // finished had not reached `output` yet. Wait for both lines to have
+        // arrived, then judge the order they were written in.
+        await waitFor(() => output.includes('UPDATE: build took') &&
+                output.includes('native harness: reboot ignored'),
+            'both the install completion and the reboot to reach the log');
         const installed = output.indexOf('UPDATE: build took');
         const rebooted = output.indexOf('native harness: reboot ignored');
         assert(installed >= 0 && rebooted > installed, 'reboot must follow completed install');
@@ -352,28 +361,28 @@ async function test(name, run) {
             const status = await statusAfter(null, 'primary');
             assert.strictEqual(status.fail_reason, 0);
             assert.strictEqual(status.restart_required, 1);
-            assertInstalled('2099-01-03');
+            await assertInstalled('2099-01-03');
             await page.waitForFunction(() => update_primary_mode === 'restart');
             await page.evaluate(() => update_primary_cb());
             await waitFor(() => exists('reboots'), 'waiting for mocked Restart');
-            assertInstalled('2099-01-03', 1);
+            await assertInstalled('2099-01-03', 1);
         });
         await test('manual install-and-reboot occurs only after successful installation', async () => {
             await start();
             assert.strictEqual((await install(true)).fail_reason, 0);
-            assertInstalled('2099-01-03', 1);
+            await assertInstalled('2099-01-03', 1);
         });
         await test('overlapping install request is ignored, including its reboot request', async () => {
             await start({ delayMs: 250 });
             assert.strictEqual((await statusAfter(null, 'duplicate-install')).fail_reason, 0);
             assert.strictEqual(fixture.stats.latest, 1);
             assert.strictEqual(downloads(), 1);
-            assertInstalled('2099-01-03');
+            await assertInstalled('2099-01-03');
         });
         await test('wrapped release JSON is accepted', async () => {
             await start({ wrapped: true });
             assert.strictEqual((await install()).fail_reason, 0);
-            assertInstalled('2099-01-03');
+            await assertInstalled('2099-01-03');
         });
         await test('Stable never falls back to unmarked, false, or string-true releases', async () => {
             const releases = catalog();
@@ -392,14 +401,14 @@ async function test(name, run) {
                 releases['20990103'].archive);
             assert.strictEqual((await install()).fail_reason, 0);
             assert.strictEqual(downloads(), 0);
-            assertInstalled('2099-01-03');
+            await assertInstalled('2099-01-03');
         });
         await test('corrupt cached package is replaced, not trusted', async () => {
             await start();
             fs.writeFileSync(file('update/fixture-2099-01-03.zip'), 'corrupt cache');
             assert.strictEqual((await install()).fail_reason, 0);
             assert.strictEqual(downloads(), 1);
-            assertInstalled('2099-01-03');
+            await assertInstalled('2099-01-03');
         });
         await test('primary retries three times, then falls back to mirror', async () => {
             const releases = catalog();
@@ -408,7 +417,7 @@ async function test(name, run) {
             assert.strictEqual((await install()).fail_reason, 0);
             assert.strictEqual(fixture.stats.primary, 3);
             assert.strictEqual(fixture.stats.mirror, 1);
-            assertInstalled('2099-01-03');
+            await assertInstalled('2099-01-03');
         });
         await test('interrupted transfer resumes with Range and verifies full checksum', async () => {
             const releases = catalog();
@@ -421,7 +430,7 @@ async function test(name, run) {
             await start({ releases });
             assert.strictEqual((await install()).fail_reason, 0);
             assert(fixture.stats.requests.some(request => request.range === 'bytes=8192-'));
-            assertInstalled('2099-01-03');
+            await assertInstalled('2099-01-03');
         });
         await test('server rejecting Range restarts the interrupted transfer from zero', async () => {
             const releases = catalog();
@@ -436,7 +445,7 @@ async function test(name, run) {
             assert.strictEqual((await install()).fail_reason, 0);
             const requests = fixture.stats.requests.filter(request => request.path.includes('/downloads/'));
             assert.deepStrictEqual(requests.map(request => request.range), [null, 'bytes=8192-', null]);
-            assertInstalled('2099-01-03');
+            await assertInstalled('2099-01-03');
         });
         for (const failure of ['unavailable', 'checksum', 'invalid zip', 'path traversal']) {
             await test(`${failure} fails without installation or reboot`, async () => {
@@ -512,7 +521,7 @@ async function test(name, run) {
             assert.strictEqual(downloads(), 0);
             assertNotInstalled();
             assert.strictEqual((await install()).fail_reason, 0);
-            assertInstalled('2000-01-01');
+            await assertInstalled('2000-01-01');
         });
         await test('Previous Releases filters to cached packages; selected release installs from SD', async () => {
             const releases = catalog();
@@ -527,7 +536,7 @@ async function test(name, run) {
             assert.strictEqual((await statusAfter('SET release_install date=20990101 reboot=1')).fail_reason, 0);
             assert.strictEqual(downloads(), 0);
             assert(fixture.stats.requests.some(request => request.path === '/api/releases/20990101'));
-            assertInstalled('2099-01-01', 1);
+            await assertInstalled('2099-01-01', 1);
         });
         // A release that is an apk package is written onto the card and left
         // there: the reboot applies it, because the RAM disk holding every
@@ -698,7 +707,7 @@ async function test(name, run) {
                 assert.strictEqual(downloads() > 0, policy.downloaded);
                 assert.strictEqual(exists('update/fixture-2099-01-03.zip'), policy.downloaded);
                 if (policy.installed)
-                    assertInstalled('2099-01-03', policy.config.update_reboot ? 1 : 0);
+                    await assertInstalled('2099-01-03', policy.config.update_reboot ? 1 : 0);
                 else
                     assertNotInstalled();
             });

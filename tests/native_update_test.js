@@ -4,7 +4,7 @@ const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
 const { chromium } = require('playwright');
-const { zip, createUpdateFixture } = require('./update_fixture_server');
+const { zip, apk, createUpdateFixture } = require('./update_fixture_server');
 
 const binaryArgument = process.argv.indexOf('--binary');
 if (binaryArgument < 0 || !process.argv[binaryArgument + 1])
@@ -40,6 +40,47 @@ function catalog() {
     };
 }
 
+// A release that is a package rather than a card image. The version is written
+// the way packaging/build-apk.sh writes it, out of the same date, so the name
+// the manifest offers is the name a package built that day would have.
+//
+// The services an apk release leaves in /etc for the next boot are not in the
+// package: they are the copies of packaging/apkovl/etc/init.d/ compiled into the
+// server, so these are the texts the server under test was built with, and they
+// are the same files the image build puts in the apkovl. tests/test_package_paths.js
+// is what keeps that equality from being an accident, and the reason none of them
+// is package content is recorded there and in the files themselves.
+const apkovl_services = [
+    'web888-install', 'sdrd', 'gps-link'
+].map(name => ({
+    name,
+    path: 'etc/init.d/' + name,
+    runlevel: name === 'web888-install'? 'boot' : 'default',
+    link: `etc/runlevels/${name === 'web888-install'? 'boot' : 'default'}/${name}`,
+    text: fs.readFileSync(path.join(__dirname, '..', 'packaging/apkovl/etc/init.d', name))
+}));
+
+// the state that decides whether an update has anything to write in /etc
+const current_etc = Object.fromEntries(apkovl_services.flatMap(service => [
+    [ service.path, service.text ],
+    // rc-update writes a symlink; only its presence is the state that matters
+    // here, so the harness gives it a plain file
+    [ service.link, '/etc/init.d/' + service.name + '\n' ]
+]));
+
+function package_release(date, options = {}) {
+    const [ year, month, day ] = date.split('-');
+    const version = `${year}.${Number(month) * 100 + Number(day)}`;
+    return {
+        metadata: { date, changes: [`Mock package ${date}`], ...options.metadata },
+        filename: `web888-server-${version}-r0.apk`,
+        archive: apk([
+            [ '.PKGINFO', `pkgname = web888-server\npkgver = ${version}-r0\narch = armv7\n` ],
+            [ 'usr/bin/websdr.bin', `binary ${date}\n` ]
+        ]),
+        ...options
+    };
+}
 async function waitFor(predicate, label) {
     const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
@@ -90,14 +131,26 @@ async function stop() {
     }
 }
 
-async function start({ config = {}, automatic = false, releases = catalog(), ...mock } = {}) {
+// 'etc' is what the card's apkovl would have restored before this run: a release
+// onto an image that already carries the package's boot service, and a release
+// onto one that carries an older copy of it, are different decisions and both
+// have to be checkable without a receiver.
+async function start({ config = {}, automatic = false, releases = catalog(), etc = {}, ...mock } = {}) {
     await stop();
-    for (const name of ['update', 'config', 'websdr.bin', 'release-marker.txt', 'reboots']) {
+    for (const name of ['update', 'config', 'etc', 'packages', 'websdr.bin', 'release-marker.txt', 'reboots']) {
         fs.rmSync(path.join(root, name), { recursive: true, force: true });
     }
     fs.mkdirSync(path.join(root, 'update'));
     fs.mkdirSync(path.join(root, 'config'));
     fs.writeFileSync(path.join(root, 'config', 'sentinel.conf'), 'local configuration\n');
+    // The update writes the boot service into the /etc the next boot reads, and
+    // renames it into place, so the directory has to exist either way.
+    fs.mkdirSync(path.join(root, 'etc', 'init.d'), { recursive: true });
+    for (const [ name, contents ] of Object.entries(etc)) {
+        const target = path.join(root, name);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, contents);
+    }
     const admin = {
         ...JSON.parse(originalConfig),
         admin_password: '',
@@ -475,6 +528,161 @@ async function test(name, run) {
             assert.strictEqual(downloads(), 0);
             assert(fixture.stats.requests.some(request => request.path === '/api/releases/20990101'));
             assertInstalled('2099-01-01', 1);
+        });
+        // A release that is an apk package is written onto the card and left
+        // there: the reboot applies it, because the RAM disk holding every
+        // program on this receiver is rebuilt at every boot. apk, rc-update and
+        // lbu belong to the receiver, so a harness run skips those steps and runs
+        // the file steps for real. What is pinned here is the part a harness can
+        // decide -- what the card is left carrying for the next boot, that the
+        // boot service the next boot needs is in place before the package is, and
+        // that nothing was unpacked around any of it. Whether a boot really reads
+        // it back is checked on a bench, not here.
+        await test('package release is published to the card for the next boot, not unpacked', async () => {
+            const releases = { '20990101': package_release('2099-01-01',
+                { metadata: { date: '2099-01-01', stable: true } }) };
+            await start({ releases, config: { update_channel: false, update_install: true } });
+
+            const status = await install();
+            assert.strictEqual(status.fail_reason, 0, output);
+            assert.strictEqual(status.release_filename, 'web888-server-2099.101-r0.apk');
+            assert.strictEqual(downloads(), 1);
+
+            // the download is verified where every other release is downloaded
+            const downloaded = 'update/web888-server-2099.101-r0.apk';
+            assert(exists(downloaded), 'package release was not downloaded:\n' + output);
+
+            // ... and published where the next boot can read it
+            const packages = path.join(root, 'packages');
+            assert(fs.existsSync(path.join(packages, 'web888-server-2099.101-r0.apk')),
+                'package release did not reach the card:\n' + output);
+
+            // The services the next boot reads. None of them is in the package: a
+            // path a package owns is invisible to the 'apk audit --backup' list
+            // that 'lbu commit' builds the apkovl from, and openrc does not start a
+            // service that was not in /etc/init.d when it cached its dependency
+            // tree. An image older than these files has no copy either, so the
+            // update writes the ones compiled into this binary: byte for byte the
+            // files the image build installs.
+            for (const service of apkovl_services) {
+                assert(exists(service.path), `the update left no ${service.path}:\n` + output);
+                assert(fs.readFileSync(file(service.path)).equals(service.text),
+                    `${service.path} is not the file the image build installs`);
+                assert.strictEqual(fs.statSync(file(service.path)).mode & 0o777, 0o755,
+                    `${service.path} is not executable`);
+
+                // Written under another name and renamed, so what the card is
+                // saved with is either the whole service or the one that was there
+                // before: a truncated copy of this file is a boot with no receiver.
+                assert(!exists(service.path + '.new'),
+                    `the staged copy of ${service.path} was left behind`);
+
+                // the programs only the receiver has were not run on this machine
+                for (const skipped of [ `rc-update add ${service.name} ${service.runlevel}`,
+                        'lbu add ' + service.path ])
+                    assert(output.includes(`native harness does not run '${skipped}`),
+                        `the harness did not skip '${skipped}'`);
+            }
+            assert(output.includes("native harness does not run 'lbu commit -d"),
+                'the harness did not skip the one save of /etc');
+
+            // /etc is saved once, not once per service: each save rewrites the
+            // archive on the card, and the card is what wears out
+            // one save of /etc for the whole set of scripts, not one per service
+            assert.strictEqual((output.match(/lbu commit -d/g) || []).length, 1,
+                'the update saved /etc more than once:\n' + output);
+
+            // Nothing names the package in /etc/apk. The boot installs the world
+            // list without --allow-untrusted, and an unsigned package in it takes
+            // every other package down with it, so an update must never write one.
+            assert(!exists('etc/apk/world'), 'the update added the package to /etc/apk/world');
+            assert(!exists('etc/apk/repositories'), 'the update edited the repository list');
+
+            // nothing was unpacked onto the card, which is what the zip path does
+            assert(!exists('release-marker.txt'), 'a package release was unpacked like an image');
+            assert(!exists('websdr.bin'), 'a package release was unpacked like an image');
+
+            // the running receiver is still the one that booted, and the package
+            // on the card is newer, so the UI has to say a reboot is owed
+            assert.strictEqual(status.restart_required, 1,
+                'a package release must report that a reboot activates it');
+
+            // A second update leaves exactly one package on the card: the boot
+            // service takes the last file its glob matches, so a card holding two
+            // would make which receiver boots depend on what an earlier update
+            // happened to leave behind.
+            releases['20990102'] = package_release('2099-01-02',
+                { metadata: { date: '2099-01-02', stable: true } });
+            assert.strictEqual((await install()).fail_reason, 0, output);
+            assert.deepStrictEqual(fs.readdirSync(packages), [ 'web888-server-2099.102-r0.apk' ],
+                'the previous package is still on the card');
+        });
+
+        // An image built with the package already has these services, because the
+        // image build puts them in the apkovl. Such a receiver takes the new apk and
+        // nothing else: rewriting /etc and re-saving the card's copy of it on every
+        // update would wear at the card for no reason.
+        await test('a release onto an image that already has the services changes only the card', async () => {
+            const releases = { '20990101': package_release('2099-01-01',
+                { metadata: { date: '2099-01-01', stable: true } }) };
+            await start({ releases, config: { update_channel: false, update_install: true },
+                etc: current_etc });
+
+            assert.strictEqual((await install()).fail_reason, 0, output);
+            assert(fs.existsSync(path.join(root, 'packages', 'web888-server-2099.101-r0.apk')),
+                'the package did not reach the card:\n' + output);
+
+            // No enable steps at all -- not even the ones a harness can run -- so
+            // nothing wrote /etc and nothing asked for it to be saved.
+            for (const service of apkovl_services) {
+                assert(!exists(service.path + '.new'), `${service.path} was rewritten for nothing`);
+                for (const not_run of [ `rc-update add ${service.name} ${service.runlevel}`,
+                        'lbu add ' + service.path, 'lbu commit -d' ])
+                    assert(!output.includes(not_run),
+                        `the update ran '${not_run}' on an image that has it`);
+            }
+        });
+
+        // The scripts are versioned with the server that carries them, so an update
+        // also carries changed scripts to a receiver whose image has older ones --
+        // and they have to arrive before the package that needs them. One older
+        // script out of three is enough to make the update rewrite all of them and
+        // save /etc once.
+        await test('an older service is replaced before the package is published', async () => {
+            const releases = { '20990101': package_release('2099-01-01',
+                { metadata: { date: '2099-01-01', stable: true } }) };
+            const older = Object.assign({}, current_etc,
+                { 'etc/init.d/sdrd': '#!/sbin/openrc-run\n# sdrd as the image shipped it\n' });
+
+            await start({ releases, config: { update_channel: false, update_install: true },
+                etc: older });
+
+            assert.strictEqual((await install()).fail_reason, 0, output);
+            for (const service of apkovl_services) {
+                assert(fs.readFileSync(file(service.path)).equals(service.text),
+                    `the image\'s older ${service.path} was not replaced:\n` + output);
+                assert(output.includes(`rc-update add ${service.name} ${service.runlevel}`),
+                    `${service.path} was replaced but not enabled:\n` + output);
+                assert(!exists(service.path + '.new'),
+                    `the staged copy of ${service.path} was left behind`);
+            }
+            assert.strictEqual((output.match(/lbu commit -d/g) || []).length, 1,
+                'replacing the services saved /etc more than once');
+        });
+
+        await test('a release named like a package but not one is refused, not downloaded', async () => {
+            const releases = { '20990101': {
+                ...package_release('2099-01-01', { metadata: { date: '2099-01-01', stable: true } }),
+                filename: 'payload.apk'
+            } };
+            await start({ releases, config: { update_channel: false, update_install: true } });
+            const status = await install();
+            assert.strictEqual(status.fail_reason, 5, 'payload.apk must not reach an installer');
+            assert.strictEqual(downloads(), 0);
+            assertNotInstalled();
+            assert(!exists('packages'), 'a refused release was published to the card');
+            for (const service of apkovl_services)
+                assert(!exists(service.path), `a refused release wrote ${service.path}`);
         });
         for (const policy of [
             { name: 'disabled', config: {}, installed: false, downloaded: false },

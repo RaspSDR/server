@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const zlib = require('zlib');
 
 const crcTable = Array.from({ length: 256 }, (_, index) => {
     let value = index;
@@ -55,6 +56,43 @@ function zip(entries) {
     end.writeUInt32LE(directorySize, 12);
     end.writeUInt32LE(offset, 16);
     return Buffer.concat([...records, ...directory, end]);
+}
+
+// An apk is a gzip stream holding a ustar archive whose first member is
+// .PKGINFO, which is what the packager produces too. The fixture only has to be
+// shaped like one: the native harness never runs the receiver's apk, so nothing
+// here parses the members.
+function tarMember(name, value, mode = 0o644) {
+    const data = Buffer.from(value);
+    const header = Buffer.alloc(512);
+
+    header.write(name, 0, 100);
+    header.write((mode & 0o7777).toString(8).padStart(7, '0') + '\0', 100, 8);
+    header.write('0000000\0', 108, 8);                     // uid
+    header.write('0000000\0', 116, 8);                     // gid
+    header.write(data.length.toString(8).padStart(11, '0') + '\0', 124, 12);
+    header.write('00000000000\0', 136, 12);                // mtime
+    header.write('0', 156, 1);                             // regular file
+    header.write('ustar\0', 257, 6);
+    header.write('00', 263, 2);
+    header.write('root', 265, 32);
+    header.write('root', 297, 32);
+
+    header.write('        ', 148, 8);
+    let sum = 0;
+    for (const byte of header)
+        sum += byte;
+    header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8);
+
+    return Buffer.concat([header, data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
+}
+
+function apk(entries) {
+    const members = [];
+    for (const [ name, value ] of entries)
+        members.push(tarMember(name, value, name.endsWith('.sh') || name.includes('/bin/')? 0o755: 0o644));
+    members.push(Buffer.alloc(1024));
+    return zlib.gzipSync(Buffer.concat(members));
 }
 
 function createUpdateFixture({ releases, metadata, metadataStatus = 200, delayMs = 0, wrapped = false }) {
@@ -136,7 +174,7 @@ function createUpdateFixture({ releases, metadata, metadataStatus = 200, delayMs
     return { server, stats };
 }
 
-module.exports = { zip, createUpdateFixture };
+module.exports = { zip, apk, createUpdateFixture };
 
 if (require.main === module) {
     const root = process.env.WEBSDR_UPDATE_ROOT;

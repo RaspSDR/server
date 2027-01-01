@@ -297,12 +297,12 @@ npm run test:native-update
 ```
 
 These tests drive the real native server through an admin browser, with a
-loopback release API and generated ZIP packages. They cover channel selection,
-manual and automatic update policies, cached packages, retry/resume and mirror
-fallback, invalid metadata and archives, configuration preservation, and reboot
-request ordering. The suite also runs through CTest during the complete native
-browser test. It restores the admin configuration and removes its temporary
-installation directory.
+loopback stand-in for the GitHub releases API and generated ZIP and apk
+packages. They cover channel selection, manual and automatic update policies,
+cached packages, retry/resume against the one asset url, invalid metadata and
+archives, configuration preservation, and reboot request ordering. The suite
+also runs through CTest during the complete native browser test. It restores the
+admin configuration and removes its temporary installation directory.
 
 Only native builds accept `WEBSDR_UPDATE_AUTOMATIC=1` to exercise automatic
 startup checks; they remain disabled by default. `WEBSDR_REBOOT_EVENTS` records
@@ -634,10 +634,94 @@ Two more things measured while moving a bench from the old layout to this one:
 - Installing a new version of a package **removes the files the old version owned
   and the new one does not ship**. Upgrading r3 (which owned
   `/etc/init.d/sdrd`, `/etc/init.d/gps-link`) to r4 (which owns no `/etc` path)
-  deleted those two files from the running system. During such a migration,
-  install the new package first, then write the scripts, then `lbu commit`: with
-  the old database still claiming them, `lbu commit -d` saved nothing for those
-  paths and the next boot had runlevel links pointing at nothing.
+  deleted those two files from the running system. For a manual migration that
+  installs the new package into the running system, install it first, then write
+  the scripts, then `lbu commit`: with the old database still claiming them,
+  `lbu commit -d` saved nothing for those paths and the next boot had runlevel
+  links pointing at nothing. The OTA path does not install the package into the
+  running system; it saves the scripts before publishing the package for the boot
+  that installs it.
+
+### Where a release comes from
+
+GitHub is the only release source: the release page an operator publishes is
+what a receiver asks about, and there is no second manifest and no second
+download host. `net/update.cpp` asks three endpoints of
+`https://api.github.com/repos/RaspSDR/server`, and `net/update_release.cpp`
+decides what the answer is worth:
+
+- Release channel (`update_channel` false) asks `/releases/latest`, which by
+  GitHub's definition is the newest release not marked Pre-release.
+- Pre-release channel (true, the default) asks `/releases?per_page=10`, because
+  the single-release endpoint cannot answer with a Pre-release at all.
+- Installing a dated release from the picker asks
+  `/releases/tags/web-888-<yyyymmdd>`, and the release list asks
+  `/releases?per_page=20`.
+- One release carries both `web888-server-<version>-r<revision>.apk` and the
+  card image `web-888-alpine-*-<yyyymmdd>.zip`. The package is chosen when it is
+  there, because an installed receiver replaces the package it boots from. The
+  image is published for operator reflashing and is never downloaded by the
+  receiver. The version segment
+  of the apk name has to be the release date as `%d.%d` or the release is passed
+  over, and an asset with no `sha256:` digest or no https url is refused rather
+  than downloaded.
+- Drafts, and releases whose `prerelease`/`draft` marker is not the boolean the
+  API sends, are never offered. Every pass-over is logged as `UPDATE: passed
+  over by <url>:` with the reason, because a skipped Pre-release and a download
+  failure otherwise look the same to the operator.
+
+Unauthenticated the API answers 60 requests an hour per address, and a receiver
+asks once a day plus once per admin check, so nothing is cached. When the API
+refuses, its own `"message"` is logged; a rate-limit answer and a deleted
+release are different problems.
+
+Two properties of those URLs are how GitHub actually answers, not choices this
+code made:
+
+- A release asset url is a redirect, not the file. `curl_get_file_resume()`
+  follows it (`CURLOPT_FOLLOWLOCATION`, `CURLOPT_MAXREDIRS`); without that the
+  bytes written are the redirect's empty body and the failure an operator sees
+  is a checksum mismatch on a zero-byte download. `tests/update_fixture_server.js`
+  answers every asset url with a 302 for the same reason, so no test can pass
+  against a fixture that is easier than the real host.
+- An answer counts only from a 2xx status. The body of an error status is still
+  kept, because that body is the reason (`curl_get_reply()` reports the status
+  line separately from whether the transfer happened), but a page that says "I
+  could not do that" is not a release list however well it arrived.
+
+### Publishing a release
+
+A release is one GitHub release carrying both installers, built from one commit.
+The image first, because a card that predates the packaging can only be
+rewritten:
+
+```sh
+cd ..                                                # parent image repository
+sudo env SKIP_MODLOOP=1 sh ./scripts/alpine.sh
+ls web-888-alpine-3.20-armv7-<yyyymmdd>.zip          # image, for reflashing a card
+# alpine.sh removes its temporary web888-packages directory after writing the
+# image. Recover the package from that image so both assets are one build.
+unzip -p web-888-alpine-3.20-armv7-20270101.zip \
+    packages/web888-server-2027.101-r0.apk > /tmp/web888-server-2027.101-r0.apk
+
+gh release create web-888-<yyyymmdd> --prerelease \
+    --title "Web-888 firmware <yyyy-mm-dd>" --notes-file /tmp/notes.md \
+    web-888-alpine-3.20-armv7-<yyyymmdd>.zip /tmp/web888-server-2027.101-r0.apk
+```
+
+`scripts/alpine.sh` runs `server/packaging/build-apk.sh` itself, so the two
+assets are the same build. The package version has to be the release date as
+`%d.%d` (`2027.101` for `web-888-20270101`) or an update passes the release over
+as a version mismatch.
+
+Then check the digest before telling anyone an update is possible: an asset the
+API reports without one is refused, and GitHub computes it after the upload.
+
+```sh
+curl -fsS https://api.github.com/repos/RaspSDR/server/releases/tags/web-888-<yyyymmdd> |
+    python3 -c 'import json,sys
+for a in json.load(sys.stdin)["assets"]: print(a["name"], a.get("digest"))'
+```
 
 ### GNSS line speed
 
@@ -846,6 +930,22 @@ copy of production: the apkovl and `packages/`.
 ssh root@web-888.local 'cat /media/mmcblk0p1/web-888.apkovl.tar.gz' \
     > /tmp/bench_backup/web-888.apkovl.tar.gz
 ```
+
+An update test is the one bench test that changes the card on purpose: an install
+writes `packages/web888-server-<version>-rN.apk` and, the first time it runs on a
+card, the three `/etc/init.d` services and their runlevel links into the apkovl.
+A reboot is part of that test, so the log to read is the service's `UPDATE:`
+lines -- including `passed over by <url>:`, which is why a release was not
+offered -- rather than a foreground run's. After the reboot, four things say it
+worked:
+
+- `/status sw_version=` is the release the panel installed;
+- `sha256sum /usr/bin/websdr.bin` equals the `build-arm` artifact the card's
+  package was made from;
+- `packages/` holds only the installed version, because an update prunes the one
+  it replaces;
+- `/etc/runlevels/boot/web888-install` and `/etc/runlevels/default/sdrd` are
+  links, which is what migrating a card that predates the package has to add.
 
 On the loose-file image the remove belongs at the end of the test, not only at
 the start. The upload makes `/root/websdr.bin` newer than the card's copy, so a

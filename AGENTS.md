@@ -62,6 +62,11 @@ Treat ARM/Alpine behavior as authoritative.
   extension C/C++ sources recursively.
 - `web/`: browser UI, JavaScript extensions, CSS, HTML, and assets embedded
   into the server binary.
+- `packaging/`: `packaging/build-apk.sh` and `packaging/mkapk.py` build the
+  `web888-server` apk from a cross build, and `packaging/apkovl/etc/init.d/`
+  holds the three services the receiver's boot reads (`web888-install`, `sdrd`,
+  `gps-link`). They are apkovl content rather than package content for two
+  measured reasons; see "Receiver package, apkovl and boot install".
 - `unix_env/kiwi.config/`: configuration templates and sample data copied into
   the build output.
 - `pkgs/`: bundled third-party code; avoid broad cleanup or style-only edits.
@@ -82,7 +87,8 @@ Treat ARM/Alpine behavior as authoritative.
   target program, not a build helper: it runs at boot on the receiver, finds the
   line speed the GNSS module actually answers NMEA at, raises it, and writes that
   speed for the gpsd start script to use. The image copies it to
-  `/media/mmcblk0p1/`; see "GNSS line speed" under "WEB-888 hardware validation".
+  `/usr/bin/` as part of the `web888-server` package; see "GNSS line speed" under
+  "WEB-888 hardware validation".
 - `build/`: generated output. Never hand-edit or commit generated files from
   this directory.
 
@@ -451,6 +457,24 @@ root@web-888.local` for non-interactive commands when no host key is installed.
 This is a lab credential for the receiver on the private network only: do not
 add any other secret to this file, and do not reuse that password elsewhere.
 
+The address is a DHCP lease, and it changes: the receiver has been seen at
+10.231.1.184 when `web-888.local` did not resolve at all. If the name fails, scan
+the subnet for port 22 and check what answers against the keys already recorded
+for the receiver before touching `known_hosts`:
+
+```sh
+for i in $(seq 1 254); do (timeout 1 bash -c "echo > /dev/tcp/10.231.1.$i/22" 2>/dev/null \
+    && echo "22: 10.231.1.$i") & done; wait
+ssh-keyscan -t ecdsa,ed25519,rsa <new-address>
+ssh-keygen -F web-888.local
+```
+
+On 2027-01-01 all three keys of the new address were byte-identical to the three
+recorded for `web-888.local`, which identified the box as the same receiver that
+had moved, and only then was the stale entry for the reused address removed. If
+they do not match, stop: that is a different machine or a key that has to be
+verified out of band.
+
 Check that no users are connected before interrupting the production service:
 
 ```sh
@@ -523,11 +547,104 @@ build with no such file reports `gps_baud=none`, which `tools/test-native-browse
 asserts; nothing in the tree guesses 9600 for a reader that has no speed to divide
 by.
 
+### Receiver package, apkovl and boot install
+
+Every program on the receiver is an apk package installed at boot: the initramfs
+mounts the FAT partition read-only, unpacks `web-888.apkovl.tar.gz` over a RAM
+tmpfs, and runs `apk add $(cat /etc/apk/world)` out of the `cache/` on the card.
+The receiver itself is the `web888-server` package, built by
+`packaging/build-apk.sh` from a cross build:
+
+```sh
+packaging/build-apk.sh --build build-arm --out /tmp/apk --arch armv7 --revision 0
+python3 packaging/mkapk.py --check /tmp/apk/web888-server-<version>.apk
+```
+
+`--arch` has to be what the receiver reports (`apk --print-arch` is `armv7` on
+3.20) or apk refuses the package as not installable. The version comes from the
+build's `version.h`, so the package and `sw_version=` cannot disagree.
+`packaging/mkapk.py` writes the archive itself, because apk reads the three gzip
+members as one tar stream and hashes the compressed bytes.
+`tests/test_package_format.py` and `tests/test_package_paths.js` pin both.
+
+The package owns only `/usr`: `websdr.bin`, `acarsdec`, `dumphfdl`,
+`gps-link-config.sh`, `libfdk-aac.so.2`, `libliquid.so`. **No `/etc` path is
+package content**, and the three services the boot reads
+(`packaging/apkovl/etc/init.d/{web888-install,sdrd,gps-link}`) reach the receiver
+as the copy the image build puts in the apkovl plus the copy an update writes from
+the text CMakeLists.txt embeds into `build/web888_apkovl_services.cpp`. Two
+measurements, both reproduced on the bench:
+
+- A path a package owns, matching its stored checksum, is absent from
+  `apk audit --backup`, which is what `lbu commit` builds the apkovl from, and
+  `lbu add` cannot put it back. The admin network and iptables pages run
+  `lbu commit -d`, so a package-owned startup script would disappear from the
+  card's copy of `/etc` at the first of those.
+- openrc caches its dependency tree when a runlevel begins
+  (`/run/openrc/deptree`) and refreshes it only if something under `/etc/init.d`
+  is *newer* than the cache (openrc 0.55.1 `src/shared/misc.c:_rc_deptree_load()`,
+  `src/librc/librc-depend.c:rc_deptree_update_needed()`). Package files carry
+  mtime 0, so a script that arrives from a package during the boot runlevel is
+  never newer, the cache is left alone, and a service missing from it is skipped
+  silently (`rc_deptree_depends()`: no `depinfo`, `continue`). Measured: after such
+  a boot the package was installed, `/etc/init.d/sdrd` and `/etc/init.d/gps-link`
+  were on disk with their runlevel links, `rc-status default` listed neither, and
+  nothing listened on 8073. `touch /etc/init.d/sdrd /etc/init.d/gps-link` and
+  `rc-status default` showed both.
+
+That is the first thing to check when a receiver boots, sshd answers, and 8073
+does not:
+
+```sh
+ssh root@<receiver> 'rc-status default; ls -l /run/openrc/deptree /etc/init.d/sdrd'
+```
+
+`sdrd` missing from `rc-status default` entirely (not `stopped`, not `failed`)
+means openrc never saw the script.
+
+The package is not in `/etc/apk/world`, and an update must never put it there.
+The boot installs that list without `--allow-untrusted`, and apk resolves the
+whole list before installing anything, so one entry it cannot resolve leaves a RAM
+root with no ssh, no gpsd and no receiver. `apk add <file>` writes a pinned entry
+(`web888-server><Q11lOjQZJXKWb85H3ByPS+4lhkEz8=`), so the cleanup pattern is the
+unanchored `sed -i '/^web888-server/d'`, in the boot service and in the image
+build. The install itself needs `--allow-untrusted` (unsigned locally built
+package: without it apk exits 99 `UNTRUSTED signature`) and must not use
+`--no-cache` (with it apk re-fetches every repository index even under
+`--no-network`, and once held the database lock for minutes on a receiver with
+stalled DNS).
+
+An update of an apk release therefore: download and verify, write the three
+`/etc/init.d` scripts from the compiled-in text if any of them is out of date or
+any runlevel link is missing (`rc-update add`, `lbu add`, one `lbu commit -d`),
+and only then copy the package into `/media/mmcblk0p1/packages/` and delete the
+version it replaces. Nothing is installed into the running system, and
+`restart_required` is set because the reboot is what applies it. `npm run
+test:native-update` pins that order and the file states; the boot that consumes
+them is checked on the bench.
+
+Two more things measured while moving a bench from the old layout to this one:
+
+- `lbu add` is load-bearing for files no package owns: `/etc/init.d` is not a
+  protected directory by default, so `apk audit --backup /etc/init.d` reported the
+  `sdrd` and `gps-link` scripts that production's `lbu.list` names and not the
+  `web888-install` next to them until a `+` line was added. `/etc/runlevels` *is*
+  protected, so rc-update's links are always reported. `lbu.list` is itself saved
+  into the apkovl.
+- Installing a new version of a package **removes the files the old version owned
+  and the new one does not ship**. Upgrading r3 (which owned
+  `/etc/init.d/sdrd`, `/etc/init.d/gps-link`) to r4 (which owns no `/etc` path)
+  deleted those two files from the running system. During such a migration,
+  install the new package first, then write the scripts, then `lbu commit`: with
+  the old database still claiming them, `lbu commit -d` saved nothing for those
+  paths and the next boot had runlevel links pointing at nothing.
+
 ### GNSS line speed
 
 The image no longer assumes that speed. `/etc/init.d/gps-link` runs in the
 default runlevel ahead of gpsd (`before gpsd` in its own `depend()`) and runs
-`sh /media/mmcblk0p1/gps-link-config.sh`, which listens at each candidate speed
+`sh /usr/bin/gps-link-config.sh` (package content, so an update replaces it with
+the server), which listens at each candidate speed
 and counts sentences whose checksum is right, raises the module with `$PCAS01`
 before flipping the local uart, verifies by listening again, rolls back if the
 receiver refused, and writes the speed it last *heard* to
@@ -658,6 +775,11 @@ scp build/websdr.bin root@web-888.local:/root/websdr.bin
 ssh root@web-888.local 'chmod 755 /root/websdr.bin'
 ```
 
+Upload it as `/root/websdr.bin` and run it from there, never over
+`/usr/bin/websdr.bin`: on a packaged image that path belongs to
+`web888-server`, the next boot rewrites it from the card either way, and
+`apk verify` then reports a modified file that no test needs to explain.
+
 Run the private binary in the foreground from a dedicated terminal so startup
 and hardware errors remain visible:
 
@@ -690,20 +812,48 @@ process, change the setting in the admin UI, and launch `/root/websdr.bin`
 again. This exercises the startup-time configuration path while preserving
 SSH and network state.
 
-The uploaded binary is temporary: `/etc/init.d/sdrd` `start_pre()` copies
-`/media/mmcblk0p1/websdr.bin` into the RAM disk, so removing the installed
-binary and starting the service is enough to get the production build back; no
-reboot is needed. `cp -u` does not replace a newer file, so the remove is
-required. A reboot also discards `/root`; do not describe the binary as a
-persistent deployment.
+The uploaded binary is temporary on an image that still ships the loose file:
+`/etc/init.d/sdrd` `start_pre()` copies `/media/mmcblk0p1/websdr.bin` into the RAM
+disk, so removing the installed binary and starting the service is enough to get
+the production build back; no reboot is needed. `cp -u` does not replace a newer
+file, so the remove is required. A reboot also discards `/root`; do not describe
+the binary as a persistent deployment.
 
-The remove belongs at the end of the test, not only at the start. The upload
-makes `/root/websdr.bin` newer than the card's copy, so a stop and start that
-skip the second remove bring the test build back up: after stop, remove, upload,
-foreground run and `sdrd start` on 2027-01-01, `/status` still reported
-`sw_version=` of the uploaded build until `/root/websdr.bin` was deleted again.
-Confirm the restore by comparing the two checksums, not by the fact that the
-service started.
+On an image where the receiver is the `web888-server` package (see "Receiver
+package, apkovl and boot install") the restore is different, because there is no
+loose file for the service to copy: `/etc/init.d/sdrd` has
+`command="/usr/bin/websdr.bin"`, so `/etc/init.d/sdrd start` starts the packaged
+binary and can never start the one in `/root`. That is the safer side of the
+change -- a test build cannot be left running by a `start` -- but it means the
+way back to production is the card, not the service:
+
+```sh
+ssh root@web-888.local 'mount -o remount,rw /media/mmcblk0p1'
+# restore /media/mmcblk0p1/packages/ and web-888.apkovl.tar.gz, then:
+ssh root@web-888.local 'sync && mount -o remount,ro /media/mmcblk0p1'
+ssh root@web-888.local 'sync; (nohup reboot >/dev/null 2>&1 &)'
+```
+
+Then confirm the restore the same way: `sw_version=` on `/status`, and the
+checksum of `/usr/bin/websdr.bin` against the `build-arm` artifact the card's
+package was made from. A reboot is the only thing that applies it, and it is also
+what removes `/root/websdr.bin`; do not describe an upload as a deployment.
+
+Back up both halves of the card before replacing them, because they are the only
+copy of production: the apkovl and `packages/`.
+
+```sh
+ssh root@web-888.local 'cat /media/mmcblk0p1/web-888.apkovl.tar.gz' \
+    > /tmp/bench_backup/web-888.apkovl.tar.gz
+```
+
+On the loose-file image the remove belongs at the end of the test, not only at
+the start. The upload makes `/root/websdr.bin` newer than the card's copy, so a
+stop and start that skip the second remove bring the test build back up: after
+stop, remove, upload, foreground run and `sdrd start` on 2027-01-01, `/status`
+still reported `sw_version=` of the uploaded build until `/root/websdr.bin` was
+deleted again. Confirm the restore by comparing the two checksums, not by the
+fact that the service started.
 
 The configuration is not temporary. Every configuration save
 (`_cfg_write_file()` in `init/cfg.cpp`, and the proxy registration in

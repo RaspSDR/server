@@ -80,14 +80,31 @@ Or run them on a receiver.
 
 5. Deploy
 
-Use the compiled binary websdr.bin to replace the one in the root of your TF card.
-   When `ENABLE_ACARS=ON`, also install `build/acarsdec` as
-   `/media/mmcblk0p1/acarsdec` and make it executable. The server feeds this
-   audio-only decoder raw 12 kHz mono PCM. The bundled frontend links directly
-   to the acarsdec decoder core and does not require SDR or audio-file libraries.
-   The AIS decoder is built into `websdr.bin`; no separate AIS executable is
-   installed. The extension receives one selected NFM channel:
-   AIS 1 at 161.975 MHz or AIS 2 at 162.025 MHz.
+The programs the receiver runs are one apk package, so a deployment replaces the
+package rather than copying binaries around:
+
+```
+packaging/build-apk.sh --build build-arm --out /tmp/apk --arch armv7 --revision 0
+```
+
+Put `/tmp/apk/web888-server-<version>-r0.apk` in `packages/` in the root of the TF
+card and reboot: the boot installs it, and `/root` is a RAM disk, so nothing has to
+be copied there. `packaging/build-apk.sh` packs `websdr.bin`, `acarsdec` (built
+when `ENABLE_ACARS=ON`; the server feeds it raw 12 kHz mono PCM, and the bundled
+frontend links directly to the acarsdec decoder core so it needs no SDR or
+audio-file libraries), `dumphfdl`, `gps-link-config.sh`, `libfdk-aac.so.2` and
+`libliquid.so`. The AIS decoder is built into `websdr.bin`; no separate AIS
+executable is installed. The extension receives one selected NFM channel:
+AIS 1 at 161.975 MHz or AIS 2 at 162.025 MHz.
+
+A card built by an older image does not install packages by itself: it has no
+`/etc/init.d/web888-install`, and a server that predates this packaging has no
+code to write one: it only accepts a whole-card image. Such a receiver is moved to
+this layout by flashing an image from `../web-888`, which carries that service in
+its apkovl, or by an intermediate release that is still a card image. Once the
+running server does have this code, its update writes any missing service from the
+copy compiled into it before it puts the package on the card. Either way the old
+loose `/media/mmcblk0p1/websdr.bin` is then just unused space.
 
 6. Happy hack
 

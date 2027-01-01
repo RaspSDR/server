@@ -613,6 +613,30 @@ async function test(name, run) {
             assert.strictEqual(downloads(), 0);
             assertNotInstalled();
         });
+        await test('a failed check clears the previous release result', async () => {
+            const releases = catalog();
+            await start({ releases, config: { update_channel: true } });
+            assert.strictEqual((await check()).fail_reason, 0);
+            assert(await page.evaluate(() =>
+                w3_el('id-update-result-row') &&
+                getComputedStyle(w3_el('id-update-result-row')).display != 'none'));
+            const previousResult = await page.evaluate(() =>
+                w3_el('id-update-result').textContent);
+            assert(previousResult.includes('2099-01-03'));
+
+            for (const key of Object.keys(releases))
+                delete releases[key];
+            assert.strictEqual((await check()).fail_reason, 5);
+            const failed = await page.evaluate(() => ({
+                display: getComputedStyle(w3_el('id-update-result-row')).display,
+                result: w3_el('id-update-result').textContent,
+                message: w3_el('id-msg-update').textContent
+            }));
+            assert.strictEqual(failed.display, 'none');
+            assert.strictEqual(failed.result, '');
+            assert(!failed.message.includes('2099-01-03'));
+            assert(!failed.message.includes('web888-server-2099.103-r0.apk'));
+        });
         await test('same/older release check reports no update; explicit install allows downgrade', async () => {
             const releases = { '20000101': release('2000-01-01') };
             await start({ releases });

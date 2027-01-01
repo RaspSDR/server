@@ -502,6 +502,10 @@ static void _update_task(void* param) {
     release_t release;
     std::string metadata_url;
     fail_reason = FAIL_NONE;
+    pending_maj = pending_min = -1;
+    pending_date.clear();
+    pending_filename.clear();
+    pending_changes.clear();
 
     update_in_progress = true;
     last_update_check = time(NULL);

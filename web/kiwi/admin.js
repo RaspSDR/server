@@ -1355,6 +1355,14 @@ function update_result_progress(message)
       progress.innerHTML = update_escape_html(message || '');
 }
 
+function update_result_clear()
+{
+   var result_row = w3_el('id-update-result-row');
+   var result = w3_el('id-update-result');
+   if (result_row) w3_hide(result_row);
+   if (result) result.innerHTML = '';
+}
+
 function update_last_check_age(last_check, now)
 {
    var checked_ms = Number(last_check) * 1000;
@@ -1382,6 +1390,7 @@ function update_channel_cb(path, idx, first)
    admin_radio_YN_cb(path, idx, first);
    if (first) return;
 
+   update_result_clear();
    update_primary_set('checking');
    update_progress(true, 'Checking for updates');
    w3_innerHTML('id-msg-update', '');
@@ -1391,6 +1400,7 @@ function update_channel_cb(path, idx, first)
 function update_primary_cb()
 {
    if (update_primary_mode == 'check') {
+      update_result_clear();
       update_primary_set('checking');
       update_progress(true, 'Checking for updates');
       w3_innerHTML('id-msg-update', '');
@@ -1439,6 +1449,7 @@ function update_status_cb(status)
    }
 
    if (status.fail_reason) {
+      update_result_clear();
       update_primary_set('check');
       update_progress(false);
       return;

@@ -19,24 +19,32 @@ const rebootEvents = path.join(root, 'reboots');
 let browser, serverProcess, fixture, page;
 let output = '';
 
+// The normal fixture release is the package an installed receiver updates. The
+// date names both the GitHub tag and the version in the apk file name.
 function release(date, options = {}) {
-    return {
-        metadata: { date, changes: [`Mock release ${date}`], ...options.metadata },
-        filename: `fixture-${date}.zip`,
-        archive: zip([
-            ['websdr.bin', `binary ${date}\n`],
-            ['release-marker.txt', date],
-            ['config/sentinel.conf', 'must not overwrite local configuration\n']
-        ]),
+    return package_release(date, { prerelease: true, ...options });
+}
+
+function package_filename(date) {
+    const [ year, month, day ] = date.split('-');
+    return `web888-server-${year}.${Number(month) * 100 + Number(day)}-r0.apk`;
+}
+
+// An image-only release is kept as a negative fixture: it must not be offered
+// as an update source.
+function image_release(date, options = {}) {
+    return release(date, {
+        filename: `web-888-alpine-3.20-armv7-${date.replace(/-/g, '')}.zip`,
+        archive: zip([ [ 'websdr.bin', `image binary ${date}\n` ] ]),
         ...options
-    };
+    });
 }
 
 function catalog() {
     return {
         '20990103': release('2099-01-03'),
-        '20990102': release('2099-01-02', { metadata: { date: '2099-01-02', stable: false } }),
-        '20990101': release('2099-01-01', { metadata: { date: '2099-01-01', stable: true } })
+        '20990102': release('2099-01-02', { prerelease: true }),
+        '20990101': release('2099-01-01', { prerelease: false })
     };
 }
 
@@ -72,8 +80,10 @@ function package_release(date, options = {}) {
     const [ year, month, day ] = date.split('-');
     const version = `${year}.${Number(month) * 100 + Number(day)}`;
     return {
-        metadata: { date, changes: [`Mock package ${date}`], ...options.metadata },
-        filename: `web888-server-${version}-r0.apk`,
+        date,
+        body: `Mock package ${date}`,
+        prerelease: false,
+        filename: package_filename(date),
         archive: apk([
             [ '.PKGINFO', `pkgname = web888-server\npkgver = ${version}-r0\narch = armv7\n` ],
             [ 'usr/bin/websdr.bin', `binary ${date}\n` ]
@@ -266,11 +276,14 @@ const install = (reboot = false) =>
     statusAfter(`SET force_check=1 force_build=1 force_reboot=${reboot ? 1 : 0}`);
 const file = name => path.join(root, name);
 const exists = name => fs.existsSync(file(name));
-const downloads = () => fixture.stats.primary + fixture.stats.mirror;
+const downloads = () => fixture.stats.downloads;
 
 async function assertInstalled(date, reboots = 0) {
-    assert.strictEqual(fs.readFileSync(file('websdr.bin'), 'utf8'), `binary ${date}\n`);
-    assert.strictEqual(fs.readFileSync(file('release-marker.txt'), 'utf8'), date);
+    const filename = package_filename(date);
+    assert(fs.existsSync(file(`packages/${filename}`)),
+        `the package was not published for the next boot: ${filename}`);
+    assert(!exists('websdr.bin'), 'the package was unpacked into the running system');
+    assert(!exists('release-marker.txt'), 'the package was unpacked like a card image');
     assert.strictEqual(fs.readFileSync(file('config/sentinel.conf'), 'utf8'), 'local configuration\n');
     assert.strictEqual(exists('reboots') ? fs.readFileSync(rebootEvents, 'utf8') : '',
         'reboot\n'.repeat(reboots));
@@ -295,6 +308,10 @@ function assertNotInstalled() {
     assert(!exists('release-marker.txt'));
     assert(!exists('reboots'), 'failed/check-only update must not reboot');
     assert.strictEqual(fs.readFileSync(file('config/sentinel.conf'), 'utf8'), 'local configuration\n');
+    const packages = file('packages');
+    if (fs.existsSync(packages) && fs.statSync(packages).isDirectory())
+        assert(!fs.readdirSync(packages).some(name => name.endsWith('.apk')),
+            'a failed/check-only update published a package');
 }
 
 async function sent_commands() {
@@ -321,23 +338,26 @@ async function test(name, run) {
 (async () => {
     try {
         browser = await chromium.launch({ headless: true });
-        await test('missing channel defaults to Alpha; check never downloads or installs', async () => {
+        await test('missing channel defaults to Pre-release; check never downloads or installs', async () => {
             await start({ config: { update_channel: null, update_install: true, update_reboot: true } });
             const status = await check();
             assert.strictEqual(status.release_date, '2099-01-03');
             assert.strictEqual(status.fail_reason, 0);
-            assert(fixture.stats.requests.some(request => request.path === '/api/releases/latest'));
+            // The Pre-release channel has to see releases GitHub marks Pre-release,
+            // and /releases/latest by definition answers only the ones that are not,
+            // so this channel reads the list
+            assert(fixture.stats.requests.some(request => request.path.startsWith('/api/releases?')));
+            assert(!fixture.stats.requests.some(request => request.path === '/api/releases/latest'));
             assert.strictEqual(downloads(), 0);
             assertNotInstalled();
         });
-        await test('Stable selects only explicit stable:true; channel switch rechecks Alpha', async () => {
+        await test('Release takes no release marked Pre-release; switching the channel rechecks', async () => {
             await start({ config: { update_channel: false } });
             assert.strictEqual((await check()).release_date, '2099-01-01');
-            assert(fixture.stats.requests.some(request =>
-                request.path === '/api/releases/latest?stable=true'));
+            assert(fixture.stats.requests.some(request => request.path === '/api/releases/latest'));
             await page.evaluate(() => update_channel_cb('adm.update_channel', 0, false));
             await waitFor(() => fixture.stats.requests.some(request =>
-                request.path === '/api/releases/latest'), 'waiting for Alpha channel recheck');
+                request.path.startsWith('/api/releases?')), 'waiting for the Pre-release channel recheck');
             assert.strictEqual((await statusAfter()).release_date, '2099-01-03');
             assertNotInstalled();
         });
@@ -351,7 +371,7 @@ async function test(name, run) {
             assert.strictEqual((await check()).release_date, '2099-01-01');
             await page.evaluate(() => update_channel_cb('adm.update_channel', 0, false));
             await waitFor(() => fixture.stats.requests.some(request =>
-                request.path === '/api/releases/latest'), 'waiting for Alpha channel recheck');
+                request.path.startsWith('/api/releases?')), 'waiting for the Pre-release channel recheck');
             assert.strictEqual((await statusAfter()).release_date, '2099-01-03');
             assertNotInstalled();
         });
@@ -379,18 +399,71 @@ async function test(name, run) {
             assert.strictEqual(downloads(), 1);
             await assertInstalled('2099-01-03');
         });
-        await test('wrapped release JSON is accepted', async () => {
-            await start({ wrapped: true });
-            assert.strictEqual((await install()).fail_reason, 0);
-            await assertInstalled('2099-01-03');
-        });
-        await test('Stable never falls back to unmarked, false, or string-true releases', async () => {
+        // The Release channel is offered the API's answer for a release that is not
+        // marked Pre-release, or nothing, and a prerelease marker that is not the
+        // boolean the API sends is a release that cannot be gated at all. Both are
+        // refused rather than read as whichever half of the gate is more convenient.
+        await test('Release never falls back to a Pre-release or an unreadable marker', async () => {
             const releases = catalog();
             delete releases['20990101'];
-            releases['20990104'] = release('2099-01-04',
-                { metadata: { date: '2099-01-04', stable: 'true' } });
+            releases['20990104'] = release('2099-01-04', { prerelease: 'true' });
             await start({ releases, config: { update_channel: false } });
             assert.strictEqual((await install(true)).fail_reason, 5);
+            assert.strictEqual(downloads(), 0);
+            assertNotInstalled();
+        });
+        await test('Pre-release refuses a release whose prerelease marker is not true/false', async () => {
+            const releases = { '20990104': release('2099-01-04', { prerelease: 'true' }) };
+            await start({ releases });
+            assert.strictEqual((await install(true)).fail_reason, 5);
+            assert(output.includes('prerelease marker is not true/false'), output);
+            assert.strictEqual(downloads(), 0);
+            assertNotInstalled();
+        });
+        await test('a draft release is never offered, and says why', async () => {
+            const releases = catalog();
+            releases['20990104'] = release('2099-01-04', { draft: true });
+            await start({ releases });
+            const status = await install(true);
+            assert.strictEqual(status.release_date, '2099-01-03');
+            assert(output.includes('web-888-20990104: draft'), output);
+            // The draft is not offered, so the install is the release under it, and
+            // an install-and-reboot request that succeeded does request the reboot.
+            await assertInstalled('2099-01-03', 1);
+        });
+        // A release page can carry both the package and the card image of one build.
+        // Which one a receiver takes is the decision this update makes, so it is
+        // pinned here: the package, because the card image is for rewriting a card
+        // rather than for a receiver that already installs a package at boot.
+        await test('a release with a package and an image asset installs the package', async () => {
+            const releases = { '20990101': package_release('2099-01-01', {
+                assets: [ { name: 'web-888-alpine-3.20-armv7-20990101.zip',
+                    archive: zip([ [ 'websdr.bin', 'image binary\n' ], [ 'release-marker.txt', 'image' ] ]) } ]
+            }) };
+            await start({ releases, config: { update_channel: false, update_install: true } });
+
+            const status = await install();
+            assert.strictEqual(status.fail_reason, 0, output);
+            assert.strictEqual(status.release_filename, 'web888-server-2099.101-r0.apk',
+                'the image asset was chosen over the package');
+            assert.strictEqual(downloads(), 1, 'exactly one asset is downloaded');
+            assert(fs.existsSync(path.join(root, 'update', 'web888-server-2099.101-r0.apk')),
+                'the package was not downloaded');
+            assert(fs.existsSync(path.join(root, 'packages', 'web888-server-2099.101-r0.apk')),
+                'the package was not published to the card');
+            assert(!exists('update/web-888-alpine-3.20-armv7-20990101.zip'),
+                'the card image was downloaded as well');
+            assert(!exists('release-marker.txt'), 'the package release was unpacked');
+            assert(!exists('websdr.bin'), 'the package release was installed into the running system');
+        });
+        // The digest is the only thing that says the bytes that arrived are the bytes
+        // that were built, so an asset the API gives no digest for is not offered at
+        // all rather than trusted.
+        await test('an asset with no digest is refused before anything is downloaded', async () => {
+            const releases = { '20990103': release('2099-01-03', { download: { noDigest: true } }) };
+            await start({ releases });
+            assert.strictEqual((await install(true)).fail_reason, 5);
+            assert(output.includes('has no sha256 digest'), output);
             assert.strictEqual(downloads(), 0);
             assertNotInstalled();
         });
@@ -404,27 +477,43 @@ async function test(name, run) {
             await assertInstalled('2099-01-03');
         });
         await test('corrupt cached package is replaced, not trusted', async () => {
-            await start();
-            fs.writeFileSync(file('update/fixture-2099-01-03.zip'), 'corrupt cache');
+            const releases = catalog();
+            await start({ releases });
+            fs.writeFileSync(file(`update/${releases['20990103'].filename}`), 'corrupt cache');
             assert.strictEqual((await install()).fail_reason, 0);
             assert.strictEqual(downloads(), 1);
             await assertInstalled('2099-01-03');
         });
-        await test('primary retries three times, then falls back to mirror', async () => {
+        // There is one place a release asset comes from, so a failure has to be
+        // retried against that place rather than answered by a second copy of the
+        // file somewhere else. Two failures and a success is the case that tells
+        // a retry from a source that never came back, which is the next test.
+        await test('a failing download is retried against the release asset url', async () => {
             const releases = catalog();
-            releases['20990103'].primaryStatus = 503;
+            releases['20990103'].downloadStatus = 503;
+            releases['20990103'].downloadFailures = 2;
             await start({ releases });
             assert.strictEqual((await install()).fail_reason, 0);
-            assert.strictEqual(fixture.stats.primary, 3);
-            assert.strictEqual(fixture.stats.mirror, 1);
+            assert.strictEqual(downloads(), 3);
+            await assertInstalled('2099-01-03');
+        });
+        // GitHub answers a release asset url with a redirect, so following one is
+        // not an optional capability: without it the bytes that land are the
+        // redirect's empty body, and the failure looks like a bad checksum.
+        await test('an asset url that redirects is followed to the bytes', async () => {
+            const releases = catalog();
+            await start({ releases });
+            assert.strictEqual((await install()).fail_reason, 0);
+            assert.strictEqual(fixture.stats.redirects, 1);
+            assert.strictEqual(downloads(), 1);
             await assertInstalled('2099-01-03');
         });
         await test('interrupted transfer resumes with Range and verifies full checksum', async () => {
             const releases = catalog();
-            releases['20990103'].archive = zip([
+            releases['20990103'].archive = apk([
                 ['websdr.bin', 'binary 2099-01-03\n'],
                 ['release-marker.txt', '2099-01-03'],
-                ['padding', 'x'.repeat(32768)]
+                ['padding', require('crypto').randomBytes(32768)]
             ]);
             releases['20990103'].interruptOnce = true;
             await start({ releases });
@@ -434,66 +523,77 @@ async function test(name, run) {
         });
         await test('server rejecting Range restarts the interrupted transfer from zero', async () => {
             const releases = catalog();
-            releases['20990103'].archive = zip([
+            releases['20990103'].archive = apk([
                 ['websdr.bin', 'binary 2099-01-03\n'],
                 ['release-marker.txt', '2099-01-03'],
-                ['padding', 'x'.repeat(32768)]
+                ['padding', require('crypto').randomBytes(32768)]
             ]);
             releases['20990103'].interruptOnce = true;
             releases['20990103'].ignoreRange = true;
             await start({ releases });
             assert.strictEqual((await install()).fail_reason, 0);
-            const requests = fixture.stats.requests.filter(request => request.path.includes('/downloads/'));
+            const requests = fixture.stats.requests.filter(request => request.path.includes('/blobs/'));
             assert.deepStrictEqual(requests.map(request => request.range), [null, 'bytes=8192-', null]);
             await assertInstalled('2099-01-03');
         });
-        for (const failure of ['unavailable', 'checksum', 'invalid zip', 'path traversal']) {
+        for (const failure of ['unavailable', 'checksum']) {
             await test(`${failure} fails without installation or reboot`, async () => {
                 const releases = catalog();
                 const latest = releases['20990103'];
                 if (failure === 'unavailable') {
-                    latest.primaryStatus = latest.mirrorStatus = 503;
-                } else if (failure === 'checksum') {
-                    latest.corrupt = true;
-                } else if (failure === 'invalid zip') {
-                    latest.archive = Buffer.from('not a ZIP, but its checksum matches');
+                    latest.downloadStatus = 503;
                 } else {
-                    latest.archive = zip([['../escaped', 'must not extract']]);
+                    latest.corrupt = true;
                 }
                 await start({ releases });
-                assert.strictEqual((await install(true)).fail_reason,
-                    failure === 'unavailable' || failure === 'checksum' ? 6 : 8);
-                if (failure === 'unavailable' || failure === 'checksum') {
-                    assert.strictEqual(fixture.stats.primary, 3);
-                    assert.strictEqual(fixture.stats.mirror, 3);
-                }
+                assert.strictEqual((await install(true)).fail_reason, 6);
+                assert.strictEqual(downloads(), 3);
                 assertNotInstalled();
-                assert(!fs.existsSync(path.join(root, '..', 'escaped')));
             });
         }
-        for (const [name, mock] of [
-            ['malformed JSON', { metadata: '{' }],
-            ['HTTP error', { metadataStatus: 503 }],
-            ['missing downloads', { metadata: JSON.stringify({ date: '2099-01-03' }) }],
-            ['unsafe filename', { download: { filename: '../bad.zip' } }],
-            ['invalid checksum', { download: { sha256: 'invalid' } }],
-            ['invalid URL', { download: { link: 'file:///etc/passwd' } }]
+        await test('an image-only release is refused instead of downloaded', async () => {
+            const releases = { '20990103': image_release('2099-01-03') };
+            await start({ releases });
+            assert.strictEqual((await install(true)).fail_reason, 5);
+            assert(output.includes('no matching web888-server apk asset'), output);
+            assert.strictEqual(downloads(), 0);
+            assertNotInstalled();
+        });
+        for (const [name, mock, logged] of [
+            ['malformed JSON', { metadata: '{' }, 'release answer'],
+            ['HTTP error', { metadataStatus: 503 }, 'curl status 0'],
+            ['a rate-limit answer',
+                { metadataStatus: 403, metadata: '{"message":"API rate limit exceeded for 203.0.113.9."}' },
+                'API rate limit exceeded'],
+            ['a release with no assets', { metadata:
+                JSON.stringify({ tag_name: 'web-888-20990103', prerelease: false, draft: false, assets: [] }) },
+                'no matching web888-server apk asset'],
+            ['unsafe filename', { download: { filename: '../bad.apk' } }, 'no matching web888-server apk asset'],
+            ['invalid checksum', { download: { sha256: 'invalid' } }, 'has no sha256 digest'],
+            ['invalid URL', { download: { link: 'file:///etc/passwd' } }, 'not offered over https']
         ]) {
-            await test(`${name} rejects metadata before downloading or rebooting`, async () => {
-                const releases = catalog();
-                if (mock.download)
-                    releases['20990103'].download = mock.download;
+            await test(`${name} is refused before anything is downloaded or rebooted`, async () => {
+                // A release whose asset cannot be used is passed over for the older
+                // one, which is the right behavior but not what these cases are
+                // about. Where the case is about one release's asset, that release
+                // is the only one on offer, so being refused is the whole answer.
+                const releases = mock.download?
+                    { '20990103': { ...release('2099-01-03'), download: mock.download } } :
+                    catalog();
                 await start({ releases, ...(mock.download ? {} : mock) });
-                assert.strictEqual((await install(true)).fail_reason, 5);
+                const status = await install(true);
+                assert.strictEqual(status.fail_reason, 5);
+                // what the operator sees in the admin console is the reason, not a
+                // count of bytes that failed to arrive
+                assert(output.includes(logged), output);
                 assert.strictEqual(downloads(), 0);
                 assertNotInstalled();
             });
         }
-        await test('extraction failure reports an error and never reboots', async () => {
+        await test('package publish failure reports an error and never reboots', async () => {
             const releases = catalog();
-            releases['20990103'].archive = zip([['blocked/file', 'cannot install']]);
             await start({ releases });
-            fs.writeFileSync(file('blocked'), 'not a directory');
+            fs.writeFileSync(file('packages'), 'not a directory');
             assert.strictEqual((await install(true)).fail_reason, 8);
             assertNotInstalled();
         });
@@ -526,16 +626,17 @@ async function test(name, run) {
         await test('Previous Releases filters to cached packages; selected release installs from SD', async () => {
             const releases = catalog();
             const previous = releases['20990101'];
-            previous.filename = 'web-888-alpine-3.20-armv7-20990101.zip';
             await start({ releases, config: { update_channel: false } });
-            fs.writeFileSync(file(previous.filename), previous.archive);
+            fs.mkdirSync(file('packages'), { recursive: true });
+            fs.writeFileSync(file(`packages/${previous.filename}`), previous.archive);
             await page.evaluate(() => update_previous_releases_cb());
             await page.waitForFunction(() => Object.keys(update_release_catalog).length === 1);
             assert.deepStrictEqual(await page.evaluate(() => Object.keys(update_release_catalog)),
                 ['20990101']);
             assert.strictEqual((await statusAfter('SET release_install date=20990101 reboot=1')).fail_reason, 0);
             assert.strictEqual(downloads(), 0);
-            assert(fixture.stats.requests.some(request => request.path === '/api/releases/20990101'));
+            assert(fixture.stats.requests.some(request =>
+                request.path === '/api/releases/tags/web-888-20990101'));
             await assertInstalled('2099-01-01', 1);
         });
         // A release that is an apk package is written onto the card and left
@@ -549,7 +650,7 @@ async function test(name, run) {
         // it back is checked on a bench, not here.
         await test('package release is published to the card for the next boot, not unpacked', async () => {
             const releases = { '20990101': package_release('2099-01-01',
-                { metadata: { date: '2099-01-01', stable: true } }) };
+                { prerelease: false }) };
             await start({ releases, config: { update_channel: false, update_install: true } });
 
             const status = await install();
@@ -607,7 +708,7 @@ async function test(name, run) {
             assert(!exists('etc/apk/world'), 'the update added the package to /etc/apk/world');
             assert(!exists('etc/apk/repositories'), 'the update edited the repository list');
 
-            // nothing was unpacked onto the card, which is what the zip path does
+            // nothing was unpacked onto the card, which is what the image path does
             assert(!exists('release-marker.txt'), 'a package release was unpacked like an image');
             assert(!exists('websdr.bin'), 'a package release was unpacked like an image');
 
@@ -621,7 +722,7 @@ async function test(name, run) {
             // would make which receiver boots depend on what an earlier update
             // happened to leave behind.
             releases['20990102'] = package_release('2099-01-02',
-                { metadata: { date: '2099-01-02', stable: true } });
+                { prerelease: false });
             assert.strictEqual((await install()).fail_reason, 0, output);
             assert.deepStrictEqual(fs.readdirSync(packages), [ 'web888-server-2099.102-r0.apk' ],
                 'the previous package is still on the card');
@@ -633,7 +734,7 @@ async function test(name, run) {
         // update would wear at the card for no reason.
         await test('a release onto an image that already has the services changes only the card', async () => {
             const releases = { '20990101': package_release('2099-01-01',
-                { metadata: { date: '2099-01-01', stable: true } }) };
+                { prerelease: false }) };
             await start({ releases, config: { update_channel: false, update_install: true },
                 etc: current_etc });
 
@@ -659,7 +760,7 @@ async function test(name, run) {
         // save /etc once.
         await test('an older service is replaced before the package is published', async () => {
             const releases = { '20990101': package_release('2099-01-01',
-                { metadata: { date: '2099-01-01', stable: true } }) };
+                { prerelease: false }) };
             const older = Object.assign({}, current_etc,
                 { 'etc/init.d/sdrd': '#!/sbin/openrc-run\n# sdrd as the image shipped it\n' });
 
@@ -681,7 +782,7 @@ async function test(name, run) {
 
         await test('a release named like a package but not one is refused, not downloaded', async () => {
             const releases = { '20990101': {
-                ...package_release('2099-01-01', { metadata: { date: '2099-01-01', stable: true } }),
+                ...package_release('2099-01-01', { prerelease: false }),
                 filename: 'payload.apk'
             } };
             await start({ releases, config: { update_channel: false, update_install: true } });
@@ -701,11 +802,12 @@ async function test(name, run) {
                 installed: true, downloaded: true }
         ]) {
             await test(`automatic startup policy: ${policy.name}`, async () => {
-                await start({ automatic: true, config: policy.config });
+                const releases = catalog();
+                await start({ automatic: true, releases, config: policy.config });
                 const status = await statusAfter();
                 assert.strictEqual(status.fail_reason, 0);
                 assert.strictEqual(downloads() > 0, policy.downloaded);
-                assert.strictEqual(exists('update/fixture-2099-01-03.zip'), policy.downloaded);
+                assert.strictEqual(exists(`update/${releases['20990103'].filename}`), policy.downloaded);
                 if (policy.installed)
                     await assertInstalled('2099-01-03', policy.config.update_reboot ? 1 : 0);
                 else
@@ -714,7 +816,7 @@ async function test(name, run) {
         }
         await test('automatic download failure is reported; no install or reboot', async () => {
             const releases = catalog();
-            releases['20990103'].primaryStatus = releases['20990103'].mirrorStatus = 503;
+            releases['20990103'].downloadStatus = 503;
             await start({ automatic: true, releases, config: { update_check: true, update_reboot: true } });
             assert.strictEqual((await statusAfter()).fail_reason, 6);
             assertNotInstalled();

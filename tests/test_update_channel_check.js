@@ -72,7 +72,7 @@ function assert_check_follows_save(frames, label) {
     // the server concatenates fragments before decoding, so reassemble the same way
     const payload = saved.map(frame => frame.slice(frame.lastIndexOf(' ') + 1)).join('');
     const adm = JSON.parse(decodeURIComponent(payload));
-    assert.strictEqual(adm.update_channel, true, `${label}: saved channel is not Alpha`);
+    assert.strictEqual(adm.update_channel, true, `${label}: saved channel is not Pre-release`);
 }
 
 (async () => {

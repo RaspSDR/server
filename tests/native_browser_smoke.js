@@ -2256,9 +2256,12 @@ function fetchJson(url) {
             installStart: fixtureInstallStart,
             install: fixtureInstall,
             stats: await fetchJson(new URL('stats', updateFixtureUrl).href),
-            releaseMarker: fs.readFileSync(path.join(updateFixtureRoot, 'release-marker.txt'), 'utf8'),
             configSentinel: fs.readFileSync(path.join(updateFixtureRoot, 'config', 'sentinel.conf'), 'utf8'),
-            archiveCached: fs.existsSync(path.join(updateFixtureRoot, 'update', 'fixture-release.zip'))
+            packageCached: fs.existsSync(path.join(updateFixtureRoot, 'update',
+                'web888-server-2099.101-r0.apk')),
+            packagePublished: fs.existsSync(path.join(updateFixtureRoot, 'packages',
+                'web888-server-2099.101-r0.apk')),
+            installedBinary: fs.existsSync(path.join(updateFixtureRoot, 'websdr.bin'))
         };
         const adminUpgrade = await adminPage.evaluate(() => {
             const primaryAction = w3_el('id-update-primary-action');
@@ -2290,7 +2293,7 @@ function fetchJson(url) {
                 pmaj: 2026,
                 pmin: 919,
                 release_date: '2026-09-19',
-                release_filename: 'newest.zip',
+                release_filename: 'web888-server-2026.919-r0.apk',
                 release_changes: 'Newest release',
                 restart_required: false,
                 last_check: updateCheckTime
@@ -2305,7 +2308,7 @@ function fetchJson(url) {
                 relativeDays: update_last_check_age(updateCheckTime - 2 * 24 * 60 * 60,
                     updateCheckTime * 1000)
             };
-            update_status_cb({ message: 'Downloading release package (primary attempt 1 of 3)' });
+            update_status_cb({ message: 'Downloading release package web888-server-2026.919-r0.apk (attempt 1 of 3)' });
             const transferLabel = w3_el('id-update-result-progress').textContent;
             update_status_cb({ restart_required: true });
             const primaryRestart = primaryAction.textContent.trim();
@@ -2327,32 +2330,33 @@ function fetchJson(url) {
             const previousHidden = getComputedStyle(picker).display === 'none';
             update_previous_releases_cb();
             update_release_list_cb({
-                local: ['newest.zip', 'second.zip', 'third.zip', 'fourth.zip'],
+                local: ['web888-server-2026.919-r0.apk', 'web888-server-2026.917-r0.apk',
+                    'web888-server-2026.609-r0.apk', 'web888-server-2026.205-r0.apk'],
                 releases: {
                     '20260919': {
                         date: '2026-09-19',
                         changes: ['Newest release'],
-                        downloads: [{ filename: 'newest.zip' }]
+                        downloads: [{ filename: 'web888-server-2026.919-r0.apk' }]
                     },
                     '20260917': {
                         date: '2026-09-17',
                         changes: ['Second release'],
-                        downloads: [{ filename: 'second.zip' }]
+                        downloads: [{ filename: 'web888-server-2026.917-r0.apk' }]
                     },
                     '20260609': {
                         date: '2026-06-09',
                         changes: ['Third release'],
-                        downloads: [{ filename: 'third.zip' }]
+                        downloads: [{ filename: 'web888-server-2026.609-r0.apk' }]
                     },
                     '20260205': {
                         date: '2026-02-05',
                         changes: ['Fourth release'],
-                        downloads: [{ filename: 'fourth.zip' }]
+                        downloads: [{ filename: 'web888-server-2026.205-r0.apk' }]
                     },
                     '20250101': {
                         date: '2025-01-01',
                         changes: ['Remote-only release'],
-                        downloads: [{ filename: 'remote.zip' }]
+                        downloads: [{ filename: 'web888-server-2025.101-r0.apk' }]
                     }
                 }
             });
@@ -2597,8 +2601,8 @@ function fetchJson(url) {
                 primaryAction: page.querySelector('.id-update-primary-action')?.textContent.trim(),
                 previousAction: page.querySelector('.id-update-previous-releases')?.textContent.trim(),
                 updateSettings: {
-                    alphaStable: page.textContent.includes('Release channel') &&
-                        page.textContent.includes('Alpha') && page.textContent.includes('Stable'),
+                    releaseChannels: page.textContent.includes('Release channel') &&
+                        page.textContent.includes('Pre-release') && page.textContent.includes('Release'),
                     autoDownload: page.textContent.includes('Auto download'),
                     autoInstall: page.textContent.includes('Auto install')
                 }
@@ -3438,11 +3442,12 @@ function fetchJson(url) {
             fixtureUpdate.install.label !== 'Restart' ||
             !fixtureUpdate.install.release.includes('Fixture release') ||
             fixtureUpdate.stats.latest !== 2 ||
-            fixtureUpdate.stats.primary !== 3 ||
-            fixtureUpdate.stats.mirror !== 1 ||
-            fixtureUpdate.releaseMarker !== 'fixture release installed\n' ||
+            fixtureUpdate.stats.redirects !== 1 ||
+            fixtureUpdate.stats.downloads !== 1 ||
             fixtureUpdate.configSentinel !== 'local configuration\n' ||
-            !fixtureUpdate.archiveCached)
+            !fixtureUpdate.packageCached ||
+            !fixtureUpdate.packagePublished ||
+            fixtureUpdate.installedBinary)
             throw new Error(`invalid update fixture flow: ${JSON.stringify(fixtureUpdate)}`);
         if (adminUpgrade.primary.initial.label !== 'Check for updates' ||
             adminUpgrade.primary.initial.disabled ||
@@ -3468,7 +3473,7 @@ function fetchJson(url) {
             adminUpgrade.releasePicker.nativeListbox ||
             !adminUpgrade.releasePicker.scrollable ||
             adminUpgrade.releasePicker.selected !== '20260919' ||
-            !adminUpgrade.releasePicker.details?.includes('newest.zip') ||
+            !adminUpgrade.releasePicker.details?.includes('web888-server-2026.919-r0.apk') ||
             adminUpgrade.releasePicker.local !== 'Available on SD card' ||
             !adminUpgrade.releasePicker.desktopFlow ||
             !adminUpgrade.releasePicker.separateActions ||
@@ -3559,7 +3564,7 @@ function fetchJson(url) {
             !adminUpdate.statusHook ||
             !['Check for updates', 'Install', 'Restart'].includes(adminUpdate.primaryAction) ||
             adminUpdate.previousAction !== 'Previous Releases' ||
-            !adminUpdate.updateSettings.alphaStable ||
+            !adminUpdate.updateSettings.releaseChannels ||
             !adminUpdate.updateSettings.autoDownload ||
             !adminUpdate.updateSettings.autoInstall)
             throw new Error(`invalid modern admin Update page: ${JSON.stringify(adminUpdate)}`);

@@ -1291,15 +1291,16 @@ function update_html()
          w3_div('ui-admin-update-policy',
             w3_div('ui-admin-update-policy-row',
                w3_switch_label('w3-label-inline w3-label-left', 'Release channel',
-                  'Alpha', 'Stable', 'adm.update_channel', update_channel, 'update_channel_cb') +
+                  'Pre-release', 'Release', 'adm.update_channel', update_channel, 'update_channel_cb') +
                w3_switch_label('w3-label-inline w3-label-left', 'Auto download',
                   'On', 'Off', 'adm.update_check', adm.update_check, 'admin_radio_YN_cb') +
                w3_switch_label('w3-label-inline w3-label-left', 'Auto install',
                   'On', 'Off', 'adm.update_install', adm.update_install, 'admin_radio_YN_cb')
             ) +
             w3_div('ui-admin-update-policy-note',
-               'Alpha checks the newest release. Stable checks the latest tested release. ' +
-               'Auto download caches an available package; Auto install extracts it to the SD card.')
+               'Release checks the newest release on GitHub that is not marked Pre-release. ' +
+               'Pre-release checks the newest one of any kind. ' +
+               'Auto download caches an available package; Auto install puts it on the SD card for the next boot.')
          ),
          'ui-admin-section-wide');
 
@@ -1507,7 +1508,15 @@ function update_release_list_cb(response)
       var release = response.releases[id];
       if (!release || !Array.isArray(release.downloads) || !release.downloads.length)
          return false;
-      release.local = local.includes(release.downloads[0].filename);
+
+      // One release can carry both the package and the card image of the same
+      // build, and either of them may be the file this card already holds. The
+      // server decides which asset an install would use; the list only has to say
+      // whether the release can be installed without a download.
+      release.cached = release.downloads.find(function(download) {
+         return local.includes(download.filename);
+      });
+      release.local = release.cached !== undefined;
       if (!release.local)
          return false;
       update_release_catalog[id] = release;
@@ -1534,7 +1543,7 @@ function update_release_list_cb(response)
    var list = w3_el('id-update-release-list');
    ids.forEach(function(id) {
       var release = update_release_catalog[id];
-      var download = release.downloads[0];
+      var download = release.cached || release.downloads[0];
       var card = document.createElement('button');
       card.type = 'button';
       card.className = 'ui-admin-release-card';
@@ -1559,7 +1568,7 @@ function update_release_select_cb(release_id)
 
    var id = release_id || update_selected_release_id;
    var release = update_release_catalog[id];
-   var download = release?.downloads?.[0];
+   var download = release?.cached ?? release?.downloads?.[0];
    if (!release || !download) {
       details.innerHTML = '<span class="w3-text-red">Selected release is unavailable.</span>';
       return;

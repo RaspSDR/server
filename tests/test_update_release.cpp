@@ -740,6 +740,8 @@ static void test_release_list_json()
     std::string stable = release_list_json(releases, false, "");
     REQUIRE(stable == "{\"releases\":{}}");
 
+    REQUIRE(release_list_json(releases, true, "", 2027, 101) == "{\"releases\":{}}");
+
     releases.clear();
     REQUIRE(github_releases_parse("[]", &releases));
     REQUIRE(release_list_json(releases, true, "") == "{\"releases\":{}}");

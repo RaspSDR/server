@@ -767,7 +767,7 @@ static std::string json_escape(const std::string& value)
 }
 
 std::string release_list_json(const std::vector<github_release_t>& releases, bool allow_prerelease,
-    const std::string& loopback_base)
+    const std::string& loopback_base, int running_maj, int running_min)
 {
     std::string out = "{\"releases\":{";
     bool first = true;
@@ -777,6 +777,8 @@ std::string release_list_json(const std::vector<github_release_t>& releases, boo
         int maj, min;
         if (!release.unusable.empty() || (release.prerelease && !allow_prerelease) ||
             !release_date_to_version(release.date, &maj, &min))
+            continue;
+        if (maj == running_maj && min == running_min)
             continue;
 
         char id[16];

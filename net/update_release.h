@@ -65,9 +65,10 @@ bool release_select(const std::vector<github_release_t>& releases, bool allow_pr
 // place for the files this receiver has already cached, so the conversion happens
 // here rather than in the browser: the picker keeps working unchanged while the
 // query behind it changes. Prereleases are left out unless the channel allows
-// them, so a release the picker lists is one this receiver could install.
+// them. running_maj/running_min optionally omit the version already running;
+// -1 disables that filter.
 std::string release_list_json(const std::vector<github_release_t>& releases, bool allow_prerelease,
-    const std::string& loopback_base);
+    const std::string& loopback_base, int running_maj = -1, int running_min = -1);
 
 // The release notes as the list of one-line changes the update panel shows. GitHub
 // release notes are markdown, so the bullet lines are what a change is; a release

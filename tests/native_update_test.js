@@ -663,6 +663,36 @@ async function test(name, run) {
                 request.path === '/api/releases/tags/web-888-20990101'));
             await assertInstalled('2099-01-01', 1);
         });
+        await test('Previous Releases includes cached pre-releases in both channels and omits running and ZIP-only releases', async () => {
+            const previousPre = release('2000-01-03', { prerelease: true });
+            const previousStable = release('2000-01-02', { prerelease: false });
+            const imageOnly = image_release('2000-01-01', { prerelease: false });
+            const releases = {
+                '20000103': previousPre,
+                '20000102': previousStable,
+                '20000101': imageOnly
+            };
+
+            for (const channel of [true, false]) {
+                await start({ releases, config: { update_channel: channel } });
+                await page.waitForFunction(() => version_maj > 0 && version_min > 0);
+                const running = await page.evaluate(() => ({ maj: version_maj, min: version_min }));
+                const currentDate = `${running.maj}-${String(Math.floor(running.min / 100)).padStart(2, '0')}-` +
+                    String(running.min % 100).padStart(2, '0');
+                const current = release(currentDate, { prerelease: false });
+                releases[currentDate.replace(/-/g, '')] = current;
+                fs.mkdirSync(file('packages'), { recursive: true });
+                for (const item of [current, previousPre, previousStable, imageOnly])
+                    fs.writeFileSync(file(`packages/${item.filename}`), item.archive);
+                await page.evaluate(() => update_previous_releases_cb());
+                await page.waitForFunction(() =>
+                    w3_el('id-release-picker')?.dataset.loaded == 'true' ||
+                    w3_el('id-release-picker')?.textContent.includes('Unable'));
+                const ids = await page.evaluate(() => Object.keys(update_release_catalog));
+                assert.deepStrictEqual(ids.sort(), ['20000102', '20000103'],
+                    `channel ${channel}: running, pre-release, or ZIP-only filtering is wrong`);
+            }
+        });
         // A release that is an apk package is written onto the card and left
         // there: the reboot applies it, because the RAM disk holding every
         // program on this receiver is rebuilt at every boot. apk, rc-update and

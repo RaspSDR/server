@@ -724,12 +724,10 @@ void update_send_release_list(conn_t* conn)
     assert(conn != NULL);
     // The picker is where an operator installs a release that is not the newest
     // one, so it has to be the same query the check makes rather than a second
-    // description of the releases somewhere else.
+    // description of the releases somewhere else. It is not gated by the check
+    // channel: a cached pre-release remains installable under Release.
     int status;
     int http_status = 0;
-    bool err;
-    bool pre_release = admcfg_bool("update_channel", &err, CFG_OPTIONAL);
-    if (err) pre_release = true;
 
     std::string releases_url = std::string(release_api_base()) + "/releases?per_page=" +
         std::to_string(release_list_page_size);
@@ -746,7 +744,7 @@ void update_send_release_list(conn_t* conn)
         return;
     }
 
-    std::string list = release_list_json(releases, pre_release, release_url_base());
+    std::string list = release_list_json(releases, true, release_url_base(), version_maj, version_min);
     kstr_free(reply);
 
     std::set<std::string> local_releases;

@@ -33,6 +33,10 @@ bool wakeup_reg_kiwisdr_com(wakeup_reg_e wakeup_reg);
 void file_GET(void* param);
 
 kstr_t* curl_get(const char* url, long timeout_s, int *status);
-kstr_t* curl_get_reply(const char* url, long timeout_s, int *status);
+// http_status, when asked for, is the status line the answer came with. It is
+// not the same question as *status ("did the transfer happen"): an error page
+// transfers perfectly well, and a caller that reads the body of an error has to
+// be able to tell a refusal from an answer.
+kstr_t* curl_get_reply(const char* url, long timeout_s, int *status, int *http_status = NULL);
 int curl_get_file(const char* url, const char* filename, long timeout_s);
 int curl_get_file_resume(const char* url, const char* filename, long timeout_s);

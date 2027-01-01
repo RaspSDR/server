@@ -16,9 +16,67 @@ loopback base; the rules below are pure and take that decision as an argument.
 #include <vector>
 
 typedef struct {
-    std::string date, filename, sha256, link, mirror, changes;
+    std::string date, filename, sha256, link, changes;
     int maj, min;
 } release_t;
+
+// The tag a release is published under, "web-888-20270101". The release date --
+// and so both version numbers the admin panel compares -- comes out of it, which
+// is why asking for one release by date is one URL.
+#define RELEASE_TAG_PREFIX "web-888-"
+
+// One file a release offers for download, as GitHub's release API describes it.
+// sha256 is empty when the API gave no usable digest for the asset, which is what
+// keeps an unverifiable download from being offered at all.
+typedef struct {
+    std::string name, url, sha256;
+} release_asset_t;
+
+// One release as the GitHub releases API describes it. unusable is empty when the
+// object can be offered and otherwise says why it cannot: a draft, or a
+// prerelease/draft marker that is not the true/false the API is meant to send. It
+// is kept rather than dropped so the reason an update passed a release over
+// reaches the log instead of being a silent skip.
+typedef struct {
+    std::string date, tag, body, unusable;
+    bool prerelease;
+    std::vector<release_asset_t> assets;
+} github_release_t;
+
+// Parse the body of a GitHub releases API call: one release object
+// (/releases/latest, /releases/tags/<tag>) or an array of them (/releases). False
+// only when the body is not that JSON at all, or has more structure than the
+// parser was given room for. A release that carries nothing installable parses,
+// and is passed over by release_select() with the reason.
+bool github_releases_parse(const char* json, std::vector<github_release_t>* releases);
+
+// The release an update should offer out of the parsed ones: the newest by
+// version, drafts and prereleases filtered by allow_prerelease, and the receiver
+// apk to download. A card image can be published for reflashing, but it is not an
+// OTA installer. loopback_base is the only http base an update may fetch from
+// (empty in production, where a link has to be https). reason says what was passed
+// over when false.
+bool release_select(const std::vector<github_release_t>& releases, bool allow_prerelease,
+    const std::string& loopback_base, release_t* release, std::string* reason);
+
+// The release list in the shape the admin release picker already reads:
+// {"releases":{"20270101":{"date":...,"changes":[...],"downloads":[...]}}}. The
+// GitHub API's own shape has neither the version key the picker sorts on nor a
+// place for the files this receiver has already cached, so the conversion happens
+// here rather than in the browser: the picker keeps working unchanged while the
+// query behind it changes. Prereleases are left out unless the channel allows
+// them, so a release the picker lists is one this receiver could install.
+std::string release_list_json(const std::vector<github_release_t>& releases, bool allow_prerelease,
+    const std::string& loopback_base);
+
+// The release notes as the list of one-line changes the update panel shows. GitHub
+// release notes are markdown, so the bullet lines are what a change is; a release
+// with no bullets gets its text as one entry rather than nothing.
+std::vector<std::string> release_changes(const std::string& body);
+
+// The version an apk file name carries, "2027.101" out of
+// "web888-server-2027.101-r0.apk". Empty if the name has no version segment.
+std::string apk_filename_version(const std::string& filename);
 
 // One step of installing a release package. needs_target marks the steps that
 // run a program only the receiver has (apk, lbu); the native harness runs on a
@@ -42,11 +100,8 @@ bool release_date_to_version(const std::string& date, int* maj, int* min);
 
 bool is_hex_sha256(const std::string& sha256);
 
-// a name that is safe to join onto the update directory and pass to unzip
+// a name that is safe to join onto the update directory for the apk installer
 bool is_safe_release_filename(const std::string& filename);
-
-// a full SD-card image rather than an overlay of the running installation
-bool is_sd_image_release_filename(const std::string& filename);
 
 // an apk package for the receiver rather than a card image: put in the package
 // repository the boot installs from, never unpacked
@@ -58,10 +113,8 @@ bool is_apk_release_filename(const std::string& filename);
 // what the install service on the card looks for.
 std::string apk_package_name(const std::string& filename);
 
-// Which of the two installers a release goes to, and the reason the manifest
-// check runs it: a name ending in .apk that is not a package name has to be
-// rejected rather than handed to unzip, and a name with any other suffix has to
-// be rejected rather than guessed at.
+// The one installer the running receiver uses. A full card image is a release
+// asset for reflashing, not something this update path unpacks.
 bool is_installable_release_filename(const std::string& filename);
 
 // What an apk release does to the card, in the order it has to do it. Nothing is
@@ -133,8 +186,3 @@ std::vector<apk_step_t> apkovl_service_enable_steps(const std::string& root_dir)
 // The steps that put the package where the boot service will find it, and take
 // back the space the version it replaces was using.
 std::vector<apk_step_t> package_publish_steps(const apk_install_t& install);
-
-// one path as listed by "unzip -Z1", checked before anything is unpacked
-bool archive_entry_path_safe(const char* path);
-
-bool release_parse(const char* json, release_t* release, const std::string& loopback_base);

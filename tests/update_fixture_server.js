@@ -95,83 +95,192 @@ function apk(entries) {
     return zlib.gzipSync(Buffer.concat(members));
 }
 
-function createUpdateFixture({ releases, metadata, metadataStatus = 200, delayMs = 0, wrapped = false }) {
-    const stats = { latest: 0, primary: 0, mirror: 0, requests: [] };
+// One release in the shape the GitHub releases API answers with.
+//
+// The field names, the nesting and the fields nothing here reads are GitHub's own,
+// because the server's parser is written against the real API: a fixture that
+// invented a shorter shape would be testing the fixture. The dates are the ones a
+// release would have, and the asset digest is computed from the bytes served, which
+// is the agreement the update's checksum check is made against.
+function github_release(release, id, base) {
+    const assets = [];
+    // the asset the release descriptor names, as distinct from the extras a
+    // release can also carry: one host serves all of them
+    const named = {
+        name: release.download?.filename || release.filename,
+        archive: release.archive
+    };
+    const digest = release.download?.sha256 !== undefined?
+        `sha256:${release.download.sha256}`:
+        `sha256:${crypto.createHash('sha256').update(release.archive).digest('hex')}`;
+
+    assets.push(asset(named.name,
+        release.download?.link || `${base}/downloads/${id}/${named.name}`,
+        release.download?.noDigest ? undefined : digest, named.archive.length));
+
+    for (const extra of release.assets || []) {
+        const archive = extra.archive ?? release.archive;
+        assets.push(asset(extra.name, extra.link || `${base}/downloads/${id}/${extra.name}`,
+            extra.noDigest ? undefined :
+                `sha256:${extra.sha256 ?? crypto.createHash('sha256').update(archive).digest('hex')}`,
+            archive.length));
+    }
+
+    const iso = release.date.replace(/-/g, '');
+    return {
+        url: `${base}/releases/${release.tag || `web-888-${iso}`}`,
+        html_url: `https://github.com/RaspSDR/server/releases/tag/${release.tag || `web-888-${iso}`}`,
+        assets_url: `${base}/releases/${release.tag || `web-888-${iso}`}/assets`,
+        upload_url: `https://uploads.github.com/repos/RaspSDR/server/releases/${id}/assets{?name,label}`,
+        id: Number(iso),
+        node_id: `RE_kwD${id}`,
+        tag_name: release.tag || `web-888-${iso}`,
+        target_commitish: 'master',
+        name: `Web-888 firmware ${release.date}`,
+        draft: release.draft === true,
+        prerelease: release.prerelease === undefined ? true : release.prerelease,
+        // GitHub's own timestamp; only read here when the tag names no date
+        published_at: release.published_at || `${release.date}T00:26:41Z`,
+        created_at: release.published_at || `${release.date}T00:26:41Z`,
+        body: release.body ?? `Mock release ${release.date}`,
+        assets
+    };
+}
+
+function asset(name, browser_download_url, digest, size) {
+    const value = {
+        url: browser_download_url.replace('/downloads/', '/assets/'),
+        name,
+        label: null,
+        content_type: name.endsWith('.apk')? 'application/vnd.api+zip' : 'application/zip',
+        state: 'uploaded',
+        node_id: `RA_kwD${name.length}`,
+        download_count: 0,
+        size,
+        created_at: '2099-01-01T00:00:00Z',
+        updated_at: '2099-01-01T00:00:00Z',
+        browser_download_url
+    };
+    // The digest is what the server's checksum has to come from. Absent is a real
+    // case worth being able to serve: an asset the server then has no way to
+    // verify, which it must refuse instead of downloading.
+    if (digest !== undefined)
+        value.digest = digest;
+    return value;
+}
+
+function createUpdateFixture({ releases, metadata, metadataStatus = 200, delayMs = 0 }) {
+    const stats = { latest: 0, redirects: 0, downloads: 0, requests: [] };
     const server = http.createServer((request, response) => {
         const base = `http://127.0.0.1:${server.address().port}/api`;
         const url = new URL(request.url, base);
-        stats.requests.push({ path: request.url, range: request.headers.range || null });
-        const catalog = {};
-        for (const [id, release] of Object.entries(releases)) {
-            catalog[id] = {
-                ...release.metadata,
-                downloads: [{
-                    filename: release.filename,
-                    sha256: crypto.createHash('sha256').update(release.archive).digest('hex'),
-                    link: `${base}/downloads/${id}/primary.zip`,
-                    mirror: `${base}/downloads/${id}/mirror.zip`,
-                    ...release.download
-                }]
-            };
-        }
-        if (url.pathname === '/api/releases' || url.pathname.startsWith('/api/releases/')) {
-            let result;
-            if (url.pathname === '/api/releases') {
-                result = { releases: catalog };
-            } else if (url.pathname === '/api/releases/latest') {
-                stats.latest++;
-                const ids = Object.keys(catalog).filter(id =>
-                    url.searchParams.get('stable') !== 'true' || catalog[id].stable === true).sort();
-                result = catalog[ids.pop()];
-            } else {
-                result = catalog[url.pathname.split('/').pop()];
-            }
-            const body = metadata === undefined ?
-                JSON.stringify(wrapped && result && url.pathname !== '/api/releases' ?
-                    { release: result } : result) : metadata;
-            setTimeout(() => {
-                response.writeHead(result ? metadataStatus : 404,
-                    { 'Content-Type': 'application/json' });
-                response.end(body);
-            }, delayMs);
-            return;
-        }
-        const download = url.pathname.match(/^\/api\/downloads\/(\d{8})\/(primary|mirror)\.zip$/);
-        if (download && releases[download[1]]) {
-            const release = releases[download[1]];
-            const source = download[2];
-            stats[source]++;
-            const status = release[`${source}Status`] || 200;
-            if (status !== 200) {
-                response.writeHead(status);
-                response.end('fixture download unavailable');
-                return;
-            }
-            const body = release.corrupt ? Buffer.from('checksum mismatch') : release.archive;
-            const range = !release.ignoreRange && request.headers.range?.match(/^bytes=(\d+)-$/);
-            const start = range ? Number(range[1]) : 0;
-            response.writeHead(range ? 206 : 200, {
-                'Content-Type': 'application/zip',
-                'Content-Length': body.length - start,
-                ...(range ? { 'Content-Range': `bytes ${start}-${body.length - 1}/${body.length}` } : {})
-            });
-            if (release.interruptOnce && source === 'primary' && !range && stats.primary === 1) {
-                response.write(body.subarray(0, 8192));
-                setTimeout(() => response.destroy(), 20);
-                return;
-            }
-            response.end(body.subarray(start));
-            return;
-        }
+        // The browser harness uses this as its readiness probe. Keep it out of
+        // stats.requests: asking whether the fixture is ready is not a release
+        // API or asset request and must not change the counts under test.
         if (url.pathname === '/stats') {
             response.writeHead(200, { 'Content-Type': 'application/json' });
             response.end(JSON.stringify(stats));
             return;
         }
-        response.writeHead(404);
-        response.end();
+        stats.requests.push({ path: request.url, range: request.headers.range || null });
+
+        // in the order GitHub returns a release list: newest created first
+        const ids = Object.keys(releases).sort().reverse();
+        const body = (id) => JSON.stringify(github_release(releases[id], id, base));
+
+        if (url.pathname === '/api/releases' || url.pathname.startsWith('/api/releases/')) {
+            stats.latest++;
+
+            let result;
+            if (url.pathname === '/api/releases') {
+                // per_page is honored so a run asks for a bounded answer, like the
+                // server does against the real API
+                const perPage = Number(url.searchParams.get('per_page') || 30);
+                result = `[${ids.slice(0, perPage).map(id => body(id)).join(',')}]`;
+            }
+            else if (url.pathname === '/api/releases/latest')
+                // GitHub's definition: the newest release that is neither a draft
+                // nor a prerelease, or 404 when there is none
+                result = ids.map(id => ({ id, release: github_release(releases[id], id, base) }))
+                    .filter(entry => !entry.release.draft && entry.release.prerelease === false)
+                    .map(entry => body(entry.id))[0];
+            else {
+                const tag = url.pathname.split('/').pop();
+                const id = ids.find(id => (releases[id].tag || `web-888-${id}`) === tag);
+                result = id === undefined ? undefined : body(id);
+            }
+
+            const text = metadata === undefined ? result : metadata;
+            setTimeout(() => {
+                response.writeHead(text === undefined ? 404 : metadataStatus,
+                    { 'Content-Type': 'application/json' });
+                response.end(text ?? '{"message":"Not Found","documentation_url":"https://docs.github.com/rest"}');
+            }, delayMs);
+            return;
+        }
+
+        // /api/downloads/<release id>/<file name> is the asset url the release
+        // names, and like GitHub's it answers with a redirect: the release page
+        // says which file, not which host the file is sitting on this week. An
+        // updater that cannot follow one has never downloaded a real release.
+        const download = url.pathname.match(/^\/api\/downloads\/(\d{8})\/([^/]+)$/);
+        if (download) {
+            stats.redirects++;
+            response.writeHead(302, { Location: `${base}/blobs/${download[1]}/${download[2]}` });
+            response.end();
+            return;
+        }
+
+        // /api/blobs/<release id>/<file name>: where those bytes actually are
+        const blob = url.pathname.match(/^\/api\/blobs\/(\d{8})\/([^/]+)$/);
+        const wanted = blob? blob[2] : null;
+        const id = blob? blob[1] : undefined;
+        if (wanted === null || id === undefined || !releases[id]) {
+            response.writeHead(404);
+            response.end();
+            return;
+        }
+
+        const release = releases[id];
+        const archive = (asset_by_name(release, wanted) ?? release).archive;
+        stats.downloads++;
+        // downloadStatus answers an error for the asset; downloadFailures limits
+        // that to the first N requests, which is the difference between a link that
+        // recovered on a retry and a source that never served the file at all.
+        const failing = release.downloadStatus !== undefined &&
+            stats.downloads <= (release.downloadFailures ?? Infinity);
+        const status = failing ? release.downloadStatus : 200;
+        if (status !== 200) {
+            response.writeHead(status);
+            response.end('fixture download unavailable');
+            return;
+        }
+
+        const response_body = release.corrupt ?
+            Buffer.from('checksum mismatch') : archive;
+        const range = !release.ignoreRange && request.headers.range?.match(/^bytes=(\d+)-$/);
+        const start = range ? Number(range[1]) : 0;
+        response.writeHead(range ? 206 : 200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': response_body.length - start,
+            ...(range ? { 'Content-Range': `bytes ${start}-${response_body.length - 1}/${response_body.length}` } : {})
+        });
+        if (release.interruptOnce && !range && stats.downloads === 1) {
+            response.write(response_body.subarray(0, 8192));
+            setTimeout(() => response.destroy(), 20);
+            return;
+        }
+        response.end(response_body.subarray(start));
+        return;
     });
     return { server, stats };
+}
+
+function asset_by_name(release, name) {
+    for (const extra of release.assets || [])
+        if (extra.name === name)
+            return extra;
+    return (release.download?.filename || release.filename) === name ? release : null;
 }
 
 module.exports = { zip, apk, createUpdateFixture };
@@ -184,24 +293,29 @@ if (require.main === module) {
 
     fs.mkdirSync(path.join(root, 'config'), { recursive: true });
     fs.mkdirSync(path.join(root, 'update'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'etc', 'init.d'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'etc', 'runlevels', 'boot'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'etc', 'runlevels', 'default'), { recursive: true });
     fs.writeFileSync(path.join(root, 'config', 'sentinel.conf'), 'local configuration\n');
-    fs.rmSync(path.join(root, 'update', 'fixture-release.zip'), { force: true });
+    for (const name of fs.readdirSync(path.join(root, 'update')))
+        fs.rmSync(path.join(root, 'update', name), { force: true });
     fs.rmSync(path.join(root, 'websdr.bin'), { force: true });
     fs.rmSync(path.join(root, 'release-marker.txt'), { force: true });
 
     const { server } = createUpdateFixture({
         releases: {
+            // A browser run that clicks Install writes under the update root the
+            // harness is confined to (a generated build directory), not anywhere a
+            // developer keeps files. The package is the asset an installed receiver
+            // can update through the real release path.
             '20990101': {
-                metadata: {
-                    date: '2099-01-01',
-                    changes: ['Fixture release for updater integration testing.']
-                },
-                filename: 'fixture-release.zip',
-                primaryStatus: 503,
-                archive: zip([
-                    ['websdr.bin', 'fixture binary\n'],
-                    ['release-marker.txt', 'fixture release installed\n'],
-                    ['config/sentinel.conf', 'release configuration must not replace this\n']
+                date: '2099-01-01',
+                body: '- Fixture release for updater integration testing.',
+                prerelease: false,
+                filename: 'web888-server-2099.101-r0.apk',
+                archive: apk([
+                    ['.PKGINFO', 'pkgname = web888-server\npkgver = 2099.101-r0\narch = armv7\n'],
+                    ['usr/bin/websdr.bin', 'fixture binary\n']
                 ])
             }
         }

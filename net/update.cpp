@@ -51,6 +51,7 @@ Boston, MA  02110-1301, USA.
 
 #include <set>
 #include <string>
+#include <vector>
 
 static bool update_pending = false, update_task_running = false, update_in_progress = false;
 static bool update_restart_required = false;
@@ -114,22 +115,42 @@ static std::string installed_binary()
 #endif
 }
 
-static const char* update_api_base()
+// Releases are published on GitHub, so GitHub is where an update asks what the
+// newest one is. It used to ask a hand-maintained proxy that described the same
+// release a second time and pointed its "link" back at GitHub: two descriptions
+// with only a person keeping them in step, and a receiver could be offered a file
+// name the release page did not carry. The release page's own API makes the asset
+// an operator uploaded the asset a receiver downloads, and its digest the one
+// checked.
+//
+// Unauthenticated, the API answers 60 requests an hour per address. A receiver
+// asks once a day and once per admin check, which is nowhere near that, so no
+// caching or conditional request is worth the state it would need. What does
+// belong here is reporting the API's own explanation when it refuses, because a
+// rate-limit answer and a deleted release otherwise look identical to the operator.
+static const char* release_api_base()
 {
 #ifdef NATIVE_HARNESS
     const char* base = getenv("WEBSDR_UPDATE_API_BASE");
     if (base != NULL && strncmp(base, "http://127.0.0.1:", 17) == 0)
         return base;
 #endif
-    return "https://www.rx-888.com/api";
+    return "https://api.github.com/repos/RaspSDR/server";
 }
 
-// the only base an http package link may be fetched from; empty in production,
-// where release_parse() then requires https
+// How many releases to ask for. The single-release endpoints answer for one, and
+// the two calls that need a list are bounded rather than "everything", so the
+// token budget in net/update_release.cpp has a fixed size to fit: 24 releases and
+// 107 KB is the whole of this repository's history today.
+static const int release_check_page_size = 10;
+static const int release_list_page_size = 20;
+
+// the only base an http release link may be fetched from; empty in production,
+// where a link then has to be https
 static std::string release_url_base()
 {
 #ifdef NATIVE_HARNESS
-    const char* base = update_api_base();
+    const char* base = release_api_base();
     if (strncmp(base, "http://127.0.0.1:", 17) == 0)
         return base;
 #endif
@@ -223,65 +244,54 @@ static bool sha256_file_matches(const char* filename, const std::string& expecte
     return strcasecmp(actual, expected.c_str()) == 0;
 }
 
-static bool archive_paths_safe(const std::string& archive)
-{
-    std::string command = "unzip -Z1 " + archive;
-    FILE* fp = popen(command.c_str(), "r");
-    if (fp == NULL)
-        return false;
-
-    char path[PATH_MAX];
-    bool ok = true;
-    while (fgets(path, sizeof(path), fp) != NULL) {
-        path[strcspn(path, "\r\n")] = '\0';
-        if (!archive_entry_path_safe(path)) {
-            ok = false;
-            break;
-        }
-    }
-
-    if (pclose(fp) != 0)
-        ok = false;
-    return ok;
-}
-
-static bool download_release(conn_t* conn, bool report, const release_t& release)
+// One source per release: the asset GitHub's own release page names, over https,
+// under the digest the same page reports. The digest also stops a truncated
+// attempt from being installed. archive_path is the verified file to publish,
+// which can be the package already on the card rather than a new download.
+static bool download_release(conn_t* conn, bool report, const release_t& release,
+    std::string* archive_path)
 {
     std::string archive = update_dir() + "/" + release.filename;
+    std::string published = package_dir() + "/" + release.filename;
     struct stat st;
     if (stat(archive.c_str(), &st) == 0 && sha256_file_matches(archive.c_str(), release.sha256)) {
+        if (archive_path != NULL)
+            *archive_path = archive;
         if (report) report_progress(conn, "Using previously downloaded verified release package");
+        return true;
+    }
+    if (stat(published.c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
+            sha256_file_matches(published.c_str(), release.sha256)) {
+        if (archive_path != NULL)
+            *archive_path = published;
+        if (report) report_progress(conn, "Using verified release package from the SD card");
         return true;
     }
     if (stat(archive.c_str(), &st) == 0 || errno != ENOENT)
         unlink(archive.c_str());
 
-    const std::string urls[] = { release.link, release.mirror };
-    for (int source = 0; source < ARRAY_LEN(urls); source++) {
-        if (urls[source].empty())
-            continue;
-        for (int attempt = 1; attempt <= 3; attempt++) {
-            if (report) {
-                char* msg;
-                asprintf(&msg, "Downloading %s (%s attempt %d of 3)%s",
-                         release.filename.c_str(), source == 0? "primary" : "mirror", attempt,
-                         source == 0? "" : " after primary download failures");
-                report_progress(conn, msg);
-                kiwi_asfree(msg);
-            }
+    for (int attempt = 1; attempt <= 3; attempt++) {
+        if (report) {
+            char* msg;
+            asprintf(&msg, "Downloading release package %s (attempt %d of 3)",
+                     release.filename.c_str(), attempt);
+            report_progress(conn, msg);
+            kiwi_asfree(msg);
+        }
 
-            int status = curl_get_file_resume(urls[source].c_str(), archive.c_str(), update_download_timeout_s);
-            if (status == 0) {
-                if (sha256_file_matches(archive.c_str(), release.sha256))
-                    return true;
-                lprintf("UPDATE: downloaded ZIP checksum did not match on %s attempt %d\n",
-                        source == 0? "primary" : "mirror", attempt);
-                unlink(archive.c_str());
+        int status = curl_get_file_resume(release.link.c_str(), archive.c_str(), update_download_timeout_s);
+        if (status == 0) {
+            if (sha256_file_matches(archive.c_str(), release.sha256)) {
+                if (archive_path != NULL)
+                    *archive_path = archive;
+                return true;
             }
-            else if (status == -2) {
-                lprintf("UPDATE: stored partial ZIP cannot be resumed; restarting transfer\n");
-                unlink(archive.c_str());
-            }
+            lprintf("UPDATE: downloaded release package checksum did not match on attempt %d\n", attempt);
+            unlink(archive.c_str());
+        }
+        else if (status == -2) {
+            lprintf("UPDATE: stored partial download cannot be resumed; restarting transfer\n");
+            unlink(archive.c_str());
         }
     }
     return false;
@@ -382,12 +392,13 @@ static int build_package(conn_t* conn, bool report, const release_t& release)
     if (!update_dir_create())
         return EXIT_FAILURE;
 
-    if (!download_release(conn, report, release)) {
+    std::string archive;
+    if (!download_release(conn, report, release, &archive)) {
         fail_reason = FAIL_DOWNLOAD;
         return EXIT_FAILURE;
     }
 
-    // release_parse() only accepts a name shaped like a package, so the name the
+    // Release selection only accepts a name shaped like a package, so the name the
     // boot service globs for is always there by now. It is used to prune the
     // version this one replaces, which is why it has to be the name and not a
     // guess.
@@ -399,7 +410,7 @@ static int build_package(conn_t* conn, bool report, const release_t& release)
     }
 
     apk_install_t install;
-    install.archive = update_dir() + "/" + release.filename;
+    install.archive = archive;
     install.package_dir = package_dir();
     install.root_dir = package_root_dir();
     install.package_name = package_name;
@@ -431,62 +442,48 @@ static int build_package(conn_t* conn, bool report, const release_t& release)
     return EXIT_SUCCESS;
 }
 
-// A release that is a whole card image is written onto the card, the only place
-// from which it can be read: by the operator rewriting the card, or by the
-// initramfs unpacking it at the next boot.
-static int build_card_image(conn_t* conn, bool report, const release_t& release)
+static int update_build(conn_t* conn, bool report, const release_t& release)
 {
-    int status = EXIT_FAILURE;
-    std::string archive = update_dir() + "/" + release.filename;
-    std::string sd_image_archive = std::string(update_root()) + "/" + release.filename;
-    std::string verify_command, install_command;
-    struct stat st;
-    bool use_sd_image = is_sd_image_release_filename(release.filename) &&
-        stat(sd_image_archive.c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
-        sha256_file_matches(sd_image_archive.c_str(), release.sha256);
-    if (use_sd_image) {
-        archive = sd_image_archive;
-        if (report) report_progress(conn, "Using verified release package from SD card");
-    } else {
-        if (!update_dir_create())
-            return EXIT_FAILURE;
-
-        if (!download_release(conn, report, release)) {
-            fail_reason = FAIL_DOWNLOAD;
-            goto exit;
-        }
+    if (!is_apk_release_filename(release.filename)) {
+        lprintf("UPDATE: refusing release without a web888-server apk asset\n");
+        fail_reason = FAIL_VERSION;
+        return EXIT_FAILURE;
     }
 
-    verify_command = "unzip -tq " + archive + " >/dev/null";
-    install_command = "unzip -oq " + archive + " -d " + update_root() + " -x 'config/*'";
-    if (report) report_progress(conn, "Verifying release archive");
-    if (!archive_paths_safe(archive) || system(verify_command.c_str()) != 0) {
-        lprintf("UPDATE: release archive is invalid or contains unsafe paths\n");
-        fail_reason = FAIL_INSTALL;
-        goto exit;
-    }
-    if (report) report_progress(conn, "Installing release to SD card (preserving config)");
-    if (system(install_command.c_str()) != 0) {
-        lprintf("UPDATE: unable to extract release archive\n");
-        fail_reason = FAIL_INSTALL;
-        goto exit;
-    }
-
-    update_restart_required_refresh();
-    status = EXIT_SUCCESS;
-exit:
+    sd_enable(true);
+    int status = build_package(conn, report, release);
+    sd_enable(false);
     return status;
 }
 
-static int update_build(conn_t* conn, bool report, const release_t& release)
+// What a release answer that could not be used actually said. The API's own
+// message is short and names the reason; anything else is reported squashed and
+// truncated, which is enough to tell JSON from an error page from an empty reply
+// without filling the console.
+static std::string answer_summary(kstr_t* body)
 {
-    sd_enable(true);
+    if (body == NULL)
+        return "<no answer>";
 
-    int status = is_apk_release_filename(release.filename)?
-        build_package(conn, report, release) : build_card_image(conn, report, release);
+    std::string text = kstr_sp(body);
+    std::string message;
+    size_t at = text.find("\"message\"");
+    if (at != std::string::npos) {
+        size_t from = text.find('"', at + 9);
+        size_t to = (from == std::string::npos)? std::string::npos : text.find('"', from + 1);
+        if (from != std::string::npos && to != std::string::npos)
+            message = text.substr(from + 1, to - from - 1);
+    }
 
-    sd_enable(false);
-    return status;
+    std::string summary;
+    for (size_t i = 0; i < text.size() && i < 200; i++) {
+        char ch = text[i];
+        summary += (ch == '\n' || ch == '\r' || ch == '\t')? ' ' : ch;
+    }
+    if (text.size() > 200)
+        summary += "...";
+
+    return message.empty()? ("body: " + summary) : ("message: " + message + " [" + summary + "]");
 }
 
 static void _update_task(void* param) {
@@ -500,7 +497,7 @@ static void _update_task(void* param) {
                                         conn->update_check == FORCE_RELEASE_BUILD_REBOOT));
     bool report = (force_check || force_build);
     bool release_changed, update_download, update_install;
-    int status;
+    int status, http_status = 0;
     kstr_t* metadata = NULL;
     release_t release;
     std::string metadata_url;
@@ -510,22 +507,61 @@ static void _update_task(void* param) {
     last_update_check = time(NULL);
 
     bool err;
-    bool alpha = admcfg_bool("update_channel", &err, CFG_OPTIONAL);
-    if (err) alpha = true;
+    // The stored key still predates GitHub's vocabulary, where the channel that
+    // takes releases marked Pre-release was called Alpha; the labels the operator
+    // sees now match the release page. Renaming the key itself needs a
+    // configuration migration, which is in TODO.txt, not this line.
+    bool pre_release = admcfg_bool("update_channel", &err, CFG_OPTIONAL);
+    if (err) pre_release = true;
 
     lprintf("UPDATE: checking for updates\n");
     if (force_check) update_pending = false; // don't let pending status override version reporting when a forced check
 
     if (report) report_progress(conn, "Getting latest release information");
     if (force_release)
-        metadata_url = std::string(update_api_base()) + "/releases/" + requested_release_date;
+        metadata_url = std::string(release_api_base()) + "/releases/tags/" +
+                       RELEASE_TAG_PREFIX + requested_release_date;
+    else if (pre_release)
+        // /releases/latest is, by GitHub's definition, the newest release that is
+        // not marked Pre-release. That channel wants the newest including those,
+        // and the only way to see a Pre-release is the list.
+        metadata_url = std::string(release_api_base()) + "/releases?per_page=" +
+                       std::to_string(release_check_page_size);
     else
-        metadata_url = std::string(update_api_base()) + "/releases/latest" +
-                       (alpha? "" : "?stable=true");
-    metadata = curl_get(metadata_url.c_str(), 15, &status);
+        metadata_url = std::string(release_api_base()) + "/releases/latest";
 
-    if (metadata == NULL || status != 0 || !release_parse(kstr_sp(metadata), &release, release_url_base())) {
-        lprintf("UPDATE: failed to get valid latest release information from server (curl status %d)\n", status);
+    // Keep the body an error status came with: "API rate limit exceeded" and
+    // "Not Found" are the difference between waiting and republishing.
+    metadata = curl_get_reply(metadata_url.c_str(), 15, &status, &http_status);
+
+    std::vector<github_release_t> releases;
+    std::string skip_reason;
+    // A release is only offered from an answer the release host agreed to. The
+    // body is kept when the status is an error because that body is the reason
+    // (rate limit, deleted release), but a page that says "I could not do that"
+    // is not a release list however well it transferred.
+    bool answer_ok = (metadata != NULL && status == 0 && http_status / 100 == 2 &&
+                      github_releases_parse(kstr_sp(metadata), &releases));
+    // A release chosen from the list is one the operator can see, so it is offered
+    // whatever the channel filter did to the list.
+    bool found = answer_ok && release_select(releases, (force_release || pre_release),
+                                             release_url_base(), &release, &skip_reason);
+
+    // Say out loud which releases were looked at and passed over, and why: an
+    // operator comparing the release page with what the receiver reports needs the
+    // list, and a skipped Pre-release or draft is the answer more often than a
+    // download failure is.
+    if (!skip_reason.empty())
+        lprintf("UPDATE: passed over by %s:\n%s", metadata_url.c_str(), skip_reason.c_str());
+
+    if (!found) {
+        lprintf("UPDATE: no release offered by %s (curl status %d, http %d)\n",
+                metadata_url.c_str(), status, http_status);
+
+        // Also when the answer parsed: {"message":"API rate limit exceeded"} parses
+        // as an object with no release in it, and that message is the whole answer
+        // to an operator's "why has my receiver not updated".
+        lprintf("UPDATE: release answer: %s\n", answer_summary(metadata).c_str());
         if (metadata) kstr_free(metadata);
         fail_reason = FAIL_VERSION;
         if (report) report_result(conn);
@@ -569,7 +605,7 @@ static void _update_task(void* param) {
         if (update_download) {
             lprintf("UPDATE: downloading release package for later installation\n");
             sd_enable(true);
-            bool downloaded = update_dir_create() && download_release(NULL, false, release);
+            bool downloaded = update_dir_create() && download_release(NULL, false, release, NULL);
             sd_enable(false);
             if (!downloaded) {
                 if (fail_reason == FAIL_NONE)
@@ -682,32 +718,43 @@ void update_send_status(conn_t* conn)
 void update_send_release_list(conn_t* conn)
 {
     assert(conn != NULL);
+    // The picker is where an operator installs a release that is not the newest
+    // one, so it has to be the same query the check makes rather than a second
+    // description of the releases somewhere else.
     int status;
-    std::string releases_url = std::string(update_api_base()) + "/releases";
-    kstr_t* releases = curl_get(releases_url.c_str(), 20, &status);
-    if (releases == NULL || status != 0) {
-        if (releases) kstr_free(releases);
+    int http_status = 0;
+    bool err;
+    bool pre_release = admcfg_bool("update_channel", &err, CFG_OPTIONAL);
+    if (err) pre_release = true;
+
+    std::string releases_url = std::string(release_api_base()) + "/releases?per_page=" +
+        std::to_string(release_list_page_size);
+    kstr_t* reply = curl_get_reply(releases_url.c_str(), 20, &status, &http_status);
+
+    std::vector<github_release_t> releases;
+    if (reply == NULL || status != 0 || http_status / 100 != 2 ||
+        !github_releases_parse(kstr_sp(reply), &releases)) {
+        lprintf("UPDATE: release list from %s unusable (http %d): %s\n",
+                releases_url.c_str(), http_status, answer_summary(reply).c_str());
+        if (reply) kstr_free(reply);
         send_msg_encoded(conn, "MSG", "release_list_cb", "%s",
                          "{\"error\":\"Unable to retrieve release list\"}");
         return;
     }
 
-    const char* json = kstr_sp(releases);
-    if (json[0] != '{') {
-        kstr_free(releases);
-        send_msg_encoded(conn, "MSG", "release_list_cb", "%s",
-                         "{\"error\":\"Invalid release list response\"}");
-        return;
-    }
+    std::string list = release_list_json(releases, pre_release, release_url_base());
+    kstr_free(reply);
 
     std::set<std::string> local_releases;
-    std::string dir = update_dir();
-    DIR* update_dp = opendir(dir.c_str());
-    if (update_dp != NULL) {
+    const std::string dirs[] = { update_dir(), package_dir() };
+    for (const std::string& dir : dirs) {
+        DIR* dp = opendir(dir.c_str());
+        if (dp == NULL)
+            continue;
         struct dirent* entry;
-        while ((entry = readdir(update_dp)) != NULL) {
+        while ((entry = readdir(dp)) != NULL) {
             std::string filename = entry->d_name;
-            if (!is_safe_release_filename(filename))
+            if (!is_apk_release_filename(filename))
                 continue;
             std::string path = dir + "/" + filename;
             struct stat st;
@@ -715,23 +762,7 @@ void update_send_release_list(conn_t* conn)
                 continue;
             local_releases.insert(filename);
         }
-        closedir(update_dp);
-    }
-
-    DIR* sd_dp = opendir(update_root());
-    if (sd_dp != NULL) {
-        struct dirent* entry;
-        while ((entry = readdir(sd_dp)) != NULL) {
-            std::string filename = entry->d_name;
-            if (!is_sd_image_release_filename(filename))
-                continue;
-            std::string path = std::string(update_root()) + "/" + filename;
-            struct stat st;
-            if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
-                continue;
-            local_releases.insert(filename);
-        }
-        closedir(sd_dp);
+        closedir(dp);
     }
 
     std::string response = "{\"local\":[";
@@ -744,10 +775,9 @@ void update_send_release_list(conn_t* conn)
         first = false;
     }
     response += "],";
-    response += json + 1;
+    response += list.substr(1);
 
     send_msg_encoded(conn, "MSG", "release_list_cb", "%s", response.c_str());
-    kstr_free(releases);
 }
 
 void update_install_release(const char* date, bool reboot, conn_t* conn)

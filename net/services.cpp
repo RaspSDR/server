@@ -910,7 +910,11 @@ static size_t WriteToBuffer(void *contents, size_t size, size_t nmemb, void *use
 // more is a transfer failure and the body is thrown away. Callers that want to
 // know what an error page says have to ask for the body to be kept, because
 // some APIs report "I could not do that" as an error status plus a body.
-static kstr_t* curl_get_common(const char* url, long timeout_s, int *status, long fail_on_error, long ipresolve)
+// http_status is the status line that came back, which is a separate question
+// from whether the transfer happened: with fail_on_error clear, a 503 page and a
+// 200 answer both arrive whole, and only the status line says which was refused.
+static kstr_t* curl_get_common(const char* url, long timeout_s, int *status, long fail_on_error, long ipresolve,
+    int *http_status)
 {
     CURL *curl;
     CURLcode res;
@@ -942,6 +946,12 @@ static kstr_t* curl_get_common(const char* url, long timeout_s, int *status, lon
     // Perform the request
     res = curl_easy_perform(curl);
 
+    if (http_status != NULL) {
+        long code = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+        *http_status = (int) code;
+    }
+
     // Check for errors
     if (res != CURLE_OK) {
         printf("curl_easy_perform() failed: %s\n", curl_easy_strerror(res));
@@ -961,20 +971,20 @@ static kstr_t* curl_get_common(const char* url, long timeout_s, int *status, lon
 kstr_t* curl_get(const char* url, long timeout_s, int *status)
 {
     // Enforce IPv4 usage
-    return curl_get_common(url, timeout_s, status, 1L, CURL_IPRESOLVE_V4);
+    return curl_get_common(url, timeout_s, status, 1L, CURL_IPRESOLVE_V4, NULL);
 }
 
 // Like curl_get(), but an HTTP error status still returns the body it came with
 // so the caller can decide what it means. *status only reports whether the
 // transfer itself happened.
-kstr_t* curl_get_reply(const char* url, long timeout_s, int *status)
+kstr_t* curl_get_reply(const char* url, long timeout_s, int *status, int *http_status)
 {
     // Not IPv4 pinned. The rx-888.com API answers on both address families, and
     // a network whose IPv4 route to it is broken but whose IPv6 works (seen on
     // the ARM target: the v4 request timed out at 15 s while wget over IPv6 got
     // {"isOpen":true} in a couple of seconds) has to be able to reach it,
     // otherwise the admin panel can only ever report "I do not know".
-    return curl_get_common(url, timeout_s, status, 0L, CURL_IPRESOLVE_WHATEVER);
+    return curl_get_common(url, timeout_s, status, 0L, CURL_IPRESOLVE_WHATEVER, http_status);
 }
 
 int curl_get_file(const char* url, const char* output_filename, long timeout_s)
@@ -1060,6 +1070,15 @@ int curl_get_file_resume(const char* url, const char* output_filename, long time
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
     curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
+
+    // A release asset url on GitHub is not the file: it answers with a redirect to
+    // wherever the bytes are kept that week. Without this the redirect's empty body
+    // is what gets written to the download file, and the failure an operator sees
+    // is a checksum mismatch on a file that is zero bytes. Only http/https are
+    // followed, which is curl's own default set of redirect targets.
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
+
     if (offset != 0)
         curl_easy_setopt(curl, CURLOPT_RESUME_FROM_LARGE, offset);
 

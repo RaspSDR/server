@@ -283,10 +283,13 @@ const is_source = name => /\.(c|cpp|h|sh|js)$/.test(name) || name === 'CMakeList
 // Anything may land in a source tree; the set of directories whose card paths are
 // this repository's business is a list, not a discovery.
 const first_party = [ 'app', 'extensions', 'gps', 'hpsdr', 'init', 'native', 'net', 'rx',
-    'si5351', 'support', 'tests', 'tools', 'ui', 'unix_env', 'update', 'zynq' ];
+    'si5351', 'support', 'tests', 'tools', 'ui', 'unix_env', 'zynq' ];
 
 // A directory listed here and absent from the checkout would quietly shrink the
 // scan, which is the direction that hides a regression rather than showing it.
+// It is also the check that keeps this list about the repository rather than
+// about one working copy: 'update' was in it until CI failed that assertion,
+// because the only update/ on this host is an empty directory git cannot track.
 for (const dir of first_party)
     assert(fs.existsSync(dir), `${dir} is no longer in the tree: the card-path check stopped scanning it`);
 

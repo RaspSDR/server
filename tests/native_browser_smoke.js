@@ -2110,21 +2110,31 @@ function fetchJson(url) {
             null, { timeout: 10000 });
         const emptyUsageRange = await adminPage.evaluate(async () => {
             const now = Date.now() / 1000;
-            const future = (usage.heatmap?.cells || []).filter(cell => cell.start > now);
+            const cells = usage.heatmap?.cells || [];
+            const future = cells.filter(cell => cell.start > now);
             const unavailable = Array.from(document.querySelectorAll('.ui-usage-heat-cell'))
                 .find(cell => cell.classList.contains('is-unavailable'));
             if (!unavailable) return null;
             unavailable.click();
             await new Promise(resolve => setTimeout(resolve, 300));
             return {
-                futureSlotsAreZero: future.length > 0 && future.every(cell =>
+                // Counted always, checked when they exist. The window is 168
+                // hourly cells and ends with the last hour of today, so between
+                // 23:00 and 24:00 UTC there is no strictly later slot to check at
+                // all, and requiring one made this fail on the time of day rather
+                // than on anything the server did. cells > 0 is what stops an
+                // empty model from passing the same check by having nothing to
+                // say, and the count in the failure text says which case a run was.
+                cells: cells.length,
+                futureSlots: future.length,
+                futureSlotsAreZero: future.every(cell =>
                     !cell.available && cell.listener_minutes === 0 &&
                     cell.sessions === 0 && cell.unique === 0),
                 dayText: document.querySelector('#id-usage-day')?.textContent || '',
                 hourText: document.querySelector('#id-usage-hour')?.textContent || ''
             };
         });
-        if (!emptyUsageRange || !emptyUsageRange.futureSlotsAreZero ||
+        if (!emptyUsageRange || !emptyUsageRange.cells || !emptyUsageRange.futureSlotsAreZero ||
             /[1-9]\d{14,}/.test(emptyUsageRange.dayText) ||
             emptyUsageRange.hourText.includes('214053043954515968')) {
             throw new Error(`invalid empty usage range: ${JSON.stringify(emptyUsageRange)}`);

@@ -179,8 +179,8 @@ static void dumphfdl_task(void *param)
 
         sprintf(sample_rate_str, "%d", snd_rate);
 
-        execlp("/media/mmcblk0p1/dumphfdl",     
-            "/media/mmcblk0p1/dumphfdl", "--system-table", DIR_SAMPLES "/HFDL_systable.conf",
+        execlp(DIR_BIN "/dumphfdl",
+            DIR_BIN "/dumphfdl", "--system-table", DIR_SAMPLES "/HFDL_systable.conf",
             "--iq-file", "-",
         
             #ifdef SAMPLES_CF32

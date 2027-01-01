@@ -407,6 +407,7 @@ set(KIWI_INCLUDE_DIRS
 add_executable(websdr.bin ${KIWI_SRCS} ${EXT_SRCS}
     "${UPSTREAM_DIR}/rx/super_nr/super_nr.c"
     ${CMAKE_BINARY_DIR}/edata_always.cpp ${CMAKE_BINARY_DIR}/edata_always2.cpp ${CMAKE_BINARY_DIR}/edata_embed.cpp
+    ${CMAKE_BINARY_DIR}/web888_apkovl_services.cpp
 )
 #add_dependencies(websdr.bin kiwi_gen_h)
 
@@ -485,9 +486,19 @@ set(DIR_DATA /tmp/kiwi.data)
 if(NATIVE_HARNESS)
     set(RUNTIME_CFG_DIR "${PROJECT_BINARY_DIR}/config")
     set(RUNTIME_SAMPLES_DIR "${PROJECT_BINARY_DIR}/config/samples")
+    # the harness runs the programs where the build put them
+    set(RUNTIME_BIN_DIR "${PROJECT_BINARY_DIR}")
 else()
     set(RUNTIME_CFG_DIR "/root/config")
     set(RUNTIME_SAMPLES_DIR "/media/mmcblk0p1/config/samples")
+    # Every program the receiver runs is owned by the web888-server package
+    # (packaging/build-apk.sh), installed into /usr by the same apk mechanism
+    # that installs gpsd and chrony. Nothing the server starts is looked up on
+    # the FAT partition any more: a loose file there has no version, no owner
+    # and no atomic replacement. packaging/build-apk.sh installs to the paths
+    # named here, and tests/test_package_paths.js fails the two sides if they
+    # stop agreeing.
+    set(RUNTIME_BIN_DIR "/usr/bin")
 endif()
 
 # Generate a version file based on year and month day
@@ -497,10 +508,92 @@ file(WRITE ${PROJECT_BINARY_DIR}/version.h
     "#define VERSION_MIN ${CURRENT_MONTH_DAY}\n"
 )
 
+# The services the receiver's boot reads out of /etc: the one that installs the
+# web888-server package, and the two that run the programs it installs.
+#
+# None of them is package content. That is two measured reasons, and they are the
+# same kind of failure: a service the boot cannot see is a service that is
+# silently never started.
+#
+# One: a file a package owns is invisible to 'apk audit --backup', which is what
+# 'lbu commit' builds the apkovl from, so a package-owned /etc/init.d script is
+# dropped from the card copy of /etc at the next commit -- and the admin network
+# and iptables pages run 'lbu commit -d'. The header of
+# packaging/apkovl/etc/init.d/web888-install records that measurement.
+#
+# Two, which is the one that stopped a receiver from booting: openrc reads the
+# dependency tree cached at the start of the runlevel it is about to run, and
+# refreshes that cache only when something under /etc/init.d is *newer* than it
+# (openrc 0.55.1: src/shared/misc.c _rc_deptree_load(), src/librc/librc-depend.c
+# rc_deptree_update_needed()). apk stores package files with mtime 0, so a script
+# that arrives from a package during the boot runlevel is older than a cache
+# written minutes earlier: the cache is not refreshed, and a service missing from
+# it is skipped without a word (librc-depend.c rc_deptree_depends(): no depinfo,
+# continue). Measured on the bench after such a boot -- package installed,
+# /etc/init.d/sdrd and /etc/init.d/gps-link on disk with their runlevel links,
+# both mtimes 0 -- 'rc-status default' listed neither and nothing listened on
+# 8073; touching those two scripts, so they were newer than /run/openrc/deptree,
+# made both appear. A service therefore has to be in /etc/init.d before openrc
+# first reads it, which means the apkovl rather than the package.
+#
+# So these three reach a receiver as the copy the image build puts in the apkovl
+# (../web-888/scripts/alpine.sh), plus the copy an update writes when the image it
+# runs on predates them. That second copy has to travel with the server that
+# writes it, which is why it is compiled in here rather than read from the card or
+# out of the downloaded package: the card is where a half-finished update can
+# leave anything, and the package's payload is not something the running server
+# unpacks.
+#
+# Written at configure time from the same files packaging/apkovl/ ships, so the
+# scripts an update installs and the scripts the image installs cannot disagree.
+set(KIWI_APKOVL_SERVICE_FILES
+    "${UPSTREAM_DIR}/packaging/apkovl/etc/init.d/web888-install"
+    "${UPSTREAM_DIR}/packaging/apkovl/etc/init.d/sdrd"
+    "${UPSTREAM_DIR}/packaging/apkovl/etc/init.d/gps-link"
+)
+
+set(KIWI_APKOVL_SERVICE_DECLS "")
+set(KIWI_APKOVL_SERVICE_TEXTS "")
+
+foreach(service_file IN LISTS KIWI_APKOVL_SERVICE_FILES)
+    if(NOT EXISTS "${service_file}")
+        message(FATAL_ERROR "'${service_file}' is missing: the boot would have no script to start the receiver with")
+    endif()
+
+    file(READ "${service_file}" service_text)
+
+    # A change to one of these has to re-run this block, or a build would embed
+    # the text as of its last configure.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${service_file}")
+
+    # The delimiter of a raw string literal may be at most 16 characters, and the
+    # text must not contain the sequence that closes it.
+    if(service_text MATCHES "\\)WEB888\"")
+        message(FATAL_ERROR
+            "'${service_file}' contains ')WEB888\"' , which would end the raw string literal it is embedded as")
+    endif()
+
+    # kiwi_apkovl_<file name>, with dashes folded to underscores: net/update_release.cpp
+    # names one symbol per file, and tests/test_package_paths.js fails the build if
+    # a file listed above stops matching the table there.
+    get_filename_component(service_name "${service_file}" NAME)
+    string(REGEX REPLACE "[^A-Za-z0-9_]" "_" service_symbol "${service_name}")
+
+    string(APPEND KIWI_APKOVL_SERVICE_DECLS "extern const char kiwi_apkovl_${service_symbol}[];\n")
+    string(APPEND KIWI_APKOVL_SERVICE_TEXTS "const char kiwi_apkovl_${service_symbol}[] = R\"WEB888(${service_text})WEB888\";\n")
+endforeach()
+
+file(WRITE ${PROJECT_BINARY_DIR}/web888_apkovl_services.cpp
+    "// generated by CMakeLists.txt from KIWI_APKOVL_SERVICE_FILES\n"
+    "${KIWI_APKOVL_SERVICE_DECLS}\n"
+    "${KIWI_APKOVL_SERVICE_TEXTS}"
+)
+
 target_compile_definitions(websdr.bin PUBLIC
     KIWI KIWISDR
     DIR_CFG="${RUNTIME_CFG_DIR}"
     DIR_SAMPLES="${RUNTIME_SAMPLES_DIR}"
+    DIR_BIN="${RUNTIME_BIN_DIR}"
     CFG_PREFIX=""
     DIR_DATA=STRINGIFY\(${DIR_DATA}\)
     BUILD_DIR="${PROJECT_BINARY_DIR}"
@@ -522,15 +615,9 @@ target_compile_definitions(websdr.bin PUBLIC
 )
 
 if(ENABLE_ACARS)
-    if(NATIVE_HARNESS)
-        set(ACARSDEC_RUNTIME_BIN "${PROJECT_BINARY_DIR}/acarsdec")
-    else()
-        set(ACARSDEC_RUNTIME_BIN "/media/mmcblk0p1/acarsdec")
-    endif()
-
     target_compile_definitions(websdr.bin PUBLIC
         ACARS
-        ACARSDEC_BIN="${ACARSDEC_RUNTIME_BIN}"
+        ACARSDEC_BIN="${RUNTIME_BIN_DIR}/acarsdec"
     )
 endif()
 

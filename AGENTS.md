@@ -697,6 +697,14 @@ reboot is needed. `cp -u` does not replace a newer file, so the remove is
 required. A reboot also discards `/root`; do not describe the binary as a
 persistent deployment.
 
+The remove belongs at the end of the test, not only at the start. The upload
+makes `/root/websdr.bin` newer than the card's copy, so a stop and start that
+skip the second remove bring the test build back up: after stop, remove, upload,
+foreground run and `sdrd start` on 2027-01-01, `/status` still reported
+`sw_version=` of the uploaded build until `/root/websdr.bin` was deleted again.
+Confirm the restore by comparing the two checksums, not by the fact that the
+service started.
+
 The configuration is not temporary. Every configuration save
 (`_cfg_write_file()` in `init/cfg.cpp`, and the proxy registration in
 `ui/admin.cpp`) remounts the card read-write through `sd_enable()` and runs

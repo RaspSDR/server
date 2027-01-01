@@ -1,0 +1,137 @@
+#!/sbin/openrc-run
+
+name="web888-install"
+description="Install the WEB-888 receiver package from the SD card"
+
+# The receiver arrives as a package (packaging/build-apk.sh), and every program
+# on this image is installed at boot: the RAM disk is thrown away at every
+# reboot, and the initramfs rebuilds it by running
+# 'apk add $(cat /etc/apk/world)' out of the packages the card carries.
+#
+# This service is what makes that true for the receiver too, and it is
+# deliberately NOT part of that package. That is not a style choice:
+#
+# /etc is a RAM disk, so the only copy of a service that has to run before the
+# package is installed is the one in the apkovl on the card, and 'lbu commit'
+# builds that archive from 'apk audit --backup' (_gen_filelist in /sbin/lbu).
+# Measured on the receiver: a file a package owns, whose contents match that
+# package, is not in audit's output at all -- not even after 'lbu add' wrote
+# '+etc/init.d/web888-install' into /etc/apk/protected_paths.d/lbu.list, which
+# changed nothing. So the moment this service became package content, the next
+# 'lbu commit' would drop it from the apkovl, and the admin network and iptables
+# pages run 'lbu commit -d' (ui/admin.cpp): that is not an exotic path. The
+# receiver would boot with a runlevel symlink pointing at nothing and no way to
+# install itself.
+#
+# A file no package owns is always reported, so this one survives every commit.
+# It reaches a receiver from one source two ways: the image build puts it in the
+# apkovl (../web-888/scripts/alpine.sh), and an update onto an image that
+# predates the package writes it from the copy compiled into the running server
+# (net/update.cpp, from the build/web888_apkovl_services.cpp that CMake generates
+# out of this same file).
+#
+# This package cannot ride on that mechanism, for two measured reasons.
+#
+# One: the package is not signed by a key the receiver trusts. apk refuses such a
+# package unless --allow-untrusted is given -- measured on the receiver: without
+# the flag 'apk add <package>' exits 99 with "UNTRUSTED signature", with it the
+# install runs. The initramfs does not give that flag. (A build with
+# build-apk.sh --sign carries an RSA256 signature and puts the matching key in
+# /etc/apk/keys as package content, which is what lets 'apk verify' and a later
+# apk work without the flag. It does not remove the need for the flag on the
+# first install of a boot, because the key is inside the package being installed.)
+#
+# Two: naming the package in world would make the initramfs install it, and a
+# world entry that cannot be resolved does not just skip that package -- apk
+# resolves the whole list first, so nothing is installed and the RAM root comes
+# up without ssh, gpsd or anything else. It is not even possible to name it
+# safely: 'apk add <file>' writes the entry with a datahash pin
+# ('web888-server><Q11lOjQZJXKWb85H3ByPS+4lhkEz8='), and the next boot then
+# fails the whole resolve with "unable to select packages: web888-server (no such
+# package): required by: world[...]". So the package is installed from its file
+# on the card here, and its world entry is removed again.
+#
+# boot runlevel, so that the programs the default runlevel starts are installed
+# before it starts them.
+#
+# Nothing under /etc is package content, including the scripts of the services
+# that run these programs. That is not the audit measurement above restated -- it
+# is a second, harder failure. openrc caches its dependency tree when a runlevel
+# begins and refreshes that cache only if something under /etc/init.d is newer
+# than it; apk stores package files with mtime 0, so a script installed by this
+# service during the boot runlevel is older than a cache written minutes earlier,
+# the cache is left alone, and a service missing from it is skipped without a
+# word. Measured on the bench: this service installed the package, the packaged
+# /etc/init.d/sdrd and /etc/init.d/gps-link were on disk with their runlevel
+# links, 'rc-status default' listed neither of them, and the receiver never
+# listened on 8073. Touching the two scripts, making them newer than
+# /run/openrc/deptree, made both appear in the runlevel.
+#
+# So the scripts a boot has to run come from the apkovl, which is unpacked before
+# openrc reads anything, and this service brings only what those scripts exec.
+#
+# No dependency on localmount: the card is not in /etc/fstab. It is mounted
+# read-only by the initramfs itself (../web-888/patches/initramfs.patch:
+# 'mount -o ro /dev/mmcblk0p1 /media/mmcblk0p1'), and that mount is still there
+# when openrc starts, so packages/ is readable before any init script runs.
+PACKAGE_DIR=/media/mmcblk0p1/packages
+
+# The package owns no path under /etc: see above. tests/test_package_paths.js
+# fails the packager if it starts owning one again.
+
+depend() {
+	provide web888-install
+	before sdrd
+}
+
+start() {
+	ebegin "Installing $name"
+
+	# Exactly one package is normally here: an update deletes the version it
+	# replaces. If a card has more than one, the glob's order is the version
+	# order, because the version is the build date (see build-apk.sh) written
+	# with a fixed number of digits.
+	local package=""
+	for candidate in $PACKAGE_DIR/web888-server-*.apk; do
+		test -f "$candidate" && package="$candidate"
+	done
+
+	if [ -z "$package" ]; then
+		eerror "no web888-server package in $PACKAGE_DIR: the receiver cannot be installed"
+		eerror "the card has to carry the packages/web888-server-<version>-r<revision>.apk an update put there"
+		return 1
+	fi
+
+	# --no-network: a receiver with no link still has to come up, and the
+	# dependencies named in the package are already installed by the world list
+	# the initramfs just ran.
+	#
+	# no --no-cache, measured: with that flag apk re-reads every repository index
+	# over the network even when --no-network is given (it prints "fetch
+	# https://...APKINDEX.tar.gz" and, on a receiver whose DNS was stalled, sat in
+	# that fetch for minutes with the database locked). Reading them from the
+	# cache the card carries is four seconds instead of six, and a card without a
+	# network still installs.
+	#
+	# --allow-untrusted is about the signing key, not about integrity: a package
+	# whose payload does not match the datahash in its own description is refused
+	# either way (measured: "BAD signature", with nothing installed), and so is one
+	# whose gzip is corrupt ("IO ERROR"). What the flag allows is a signature no
+	# installed key covers, which is the normal state of a locally built package.
+	apk add --quiet --no-network --allow-untrusted "$package"
+	local status=$?
+
+	# The world entry apk add has just written has to go, and the pattern has to
+	# match the form it is written in: with a datahash in the package apk pins the
+	# checksum into the same line, so an anchored '/^web888-server$' leaves the pin
+	# behind and the next boot resolves nothing (see above). /etc is a RAM disk, so
+	# this is redone at every boot, and this service is what installs the package
+	# every time.
+	sed -i '/^web888-server/d' /etc/apk/world 2>/dev/null
+
+	eend $status
+}
+
+stop() {
+	:
+}

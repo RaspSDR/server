@@ -1,0 +1,50 @@
+#!/sbin/openrc-run
+
+name="sdrd"
+description="Web SDR daemon"
+supervisor="supervise-daemon"
+pidfile="/var/run/sdrd.pid"
+command="/usr/bin/websdr.bin"
+retry="TERM/3/TERM/5"
+respawn_max=0
+
+depend() {
+	after gpsd
+	# installed by the boot runlevel, before this one is read
+	after web888-install
+	use net
+}
+
+start_pre() {
+	checkpath -d -m 0755 /root/config /tmp/kiwi.data
+
+	# web888-install in the boot runlevel installs the package from the card
+	# before the default runlevel reaches this script. If it did not -- no
+	# package on the card, an install that failed -- ask it once more here,
+	# because a receiver that starts late is better than one that is absent,
+	# and it owns the one copy of that command.
+	if [ ! -x "$command" ]; then
+		ewarn "$command is missing: the web888-server package is not installed"
+		ewarn "retrying /etc/init.d/web888-install"
+		test -x /etc/init.d/web888-install && /etc/init.d/web888-install --nodeps start
+	fi
+
+	if [ ! -x "$command" ]; then
+		eerror "$command is still missing. Install it by hand:"
+		eerror "/etc/init.d/web888-install start"
+		return 1
+	fi
+
+	if [ -d /media/mmcblk0p1/config ]; then
+		# Files only. The card's config directory also carries the samples and
+		# other subdirectories, and the old unconditional 'cp -f *' reported
+		# 'omitting directory' for each of them at every start.
+		for entry in /media/mmcblk0p1/config/*; do
+			test -f "$entry" && cp -f "$entry" /root/config/
+		done
+	fi
+
+	# The configuration on the card is authoritative and the copy in the RAM
+	# disk is throwaway, so keep it out of the overlay as before.
+	lbu ex /root/config
+}

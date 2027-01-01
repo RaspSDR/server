@@ -1,0 +1,73 @@
+#!/sbin/openrc-run
+
+name="gps-link"
+description="Put the GNSS receiver and the PS uart on the same line speed before gpsd starts"
+
+# This has to run before gpsd, not after it: gpsd is started with "-p", which
+# means it never reconfigures the receiver, so whatever speed the module booted
+# into is the speed the daemon has to use. Getting that wrong is not fatal -- the
+# rate file below always names a speed that was heard -- but the GPS page stays
+# blank until it is right.
+depend() {
+    after devfs
+    before gpsd
+}
+
+# The program is part of the web888-server package, so it arrives and is replaced
+# by the same apk update as the server itself. It is still run through the shell
+# rather than by its mode bits: /usr/bin is a tmpfs and the mode bits are what
+# the package set, which is fine, but an operator restoring the file by hand from
+# the card cannot set them at all.
+TOOL=/usr/bin/gps-link-config.sh
+CONF=/media/mmcblk0p1/gps-link.conf
+OUT=/etc/conf.d/gpsd-rate
+
+start() {
+    ebegin "Determining the GNSS line speed"
+
+    if [ ! -f "$TOOL" ]; then
+        # An old card with a new /etc: say so, and leave gpsd on the rate in
+        # /etc/conf.d/gpsd. That is the shipping behavior, not a failure.
+        eerror "$TOOL is missing; gpsd will use the configured rate"
+        eend 0
+        return
+    fi
+
+    # Operator settings live on the card, because /etc is a RAM disk rebuilt
+    # from the apkovl at every boot. Sourced, not written: the same file is the
+    # operator's way of pinning a rate.
+    if [ -f "$CONF" ]; then
+        . "$CONF"
+    fi
+
+    # Raised by default, because the module's own default NMEA set does not fit
+    # its default 9600 line: measured on the bench, the sentences it produces
+    # need 926 B/s of a 960 B/s port. Setting GPS_LINK_WANTED empty in $CONF
+    # leaves the receiver exactly as it found it.
+    GPS_LINK_WANTED=${GPS_LINK_WANTED-115200}
+
+    if [ -n "$GPS_LINK_WANTED" ]; then
+        sh "$TOOL" --out "$OUT" --wanted "$GPS_LINK_WANTED"
+    else
+        sh "$TOOL" --out "$OUT"
+    fi
+    rc=$?
+
+    case $rc in
+        0|3|4|5)
+            # 3 nothing answered at any speed, 4 the receiver refused the
+            # change, 5 nothing answers after a change was sent. All three left
+            # a rate in $OUT that is the best available; gpsd has to start on it
+            # either way, and the reason is in that file and in the log.
+            if [ -f "$OUT" ]; then
+                . "$OUT"
+                ewarn "gps-link: gpsd will use $GPSD_BAUD (exit $rc, see $OUT)"
+            fi
+            eend 0
+            ;;
+        *)
+            ewarn "gps-link: did not run (exit $rc); gpsd will use the configured rate"
+            eend 1
+            ;;
+    esac
+}

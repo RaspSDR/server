@@ -28,8 +28,7 @@ var audio = {
    d: false,
    last_flags: 0,
    trim_bufs: false,
-   buffer_size: 8192,
-   //buffer_size: 4096,
+   buffer_size: 4096,
    
    lo_cut: 0,
    hi_cut: 0,
@@ -128,6 +127,7 @@ var comp_lpf_taps;
 var comp_lpf_taps_length;
 
 var audio_buffer_size;
+var audio_input_buffer_size = 8192;
 var audio_buffer_min_length_sec; // actual number of samples are calculated from sample rate
 var audio_buffer_max_length_sec; // actual number of samples are calculated from sample rate
 var audio_data, audio_data_unsquelched;
@@ -147,6 +147,14 @@ var audio_resample_ratio;
 var audio_transition_bw;
 var audio_min_nbuf;
 var audio_max_nbuf;
+var audio_buffer_base_length_sec;
+var audio_buffer_adaptive;
+var audio_buffer_rtt_sec = 0;
+var audio_buffer_jitter_sec = 0;
+var audio_last_arrival_ms = 0;
+var audio_rtt_sent = 0;
+var audio_rtt_ms = 0;
+var audio_buffer_stable_periods = 0;
 
 // set in audio_connect()
 var audio_stat_output_epoch;
@@ -230,6 +238,64 @@ function audio_reset()
    audio.trim_bufs = true;
 }
 
+function audio_buffer_limits()
+{
+   if (!audio_output_rate || !audio_buffer_size) return;
+
+   if (!audio_buffer_adaptive) {
+      audio_min_nbuf = Math.max(1, Math.ceil((audio_buffer_min_length_sec * audio_output_rate) / audio_buffer_size));
+      audio_max_nbuf = Math.max(audio_min_nbuf, Math.ceil((audio_buffer_max_length_sec * audio_output_rate) / audio_buffer_size));
+      return;
+   }
+
+   var network_sec = (audio_buffer_rtt_sec || 0) * 0.5 + (audio_buffer_jitter_sec || 0);
+   var target = Math.max(audio_buffer_min_length_sec, audio_buffer_base_length_sec + network_sec);
+   target = Math.min(target, audio_buffer_max_length_sec);
+   audio_min_nbuf = Math.max(1, Math.ceil((target * audio_output_rate) / audio_buffer_size));
+   var trim_sec = Math.min(audio_buffer_max_length_sec, target + 0.25);
+   audio_max_nbuf = Math.max(audio_min_nbuf + 1, Math.ceil((trim_sec * audio_output_rate) / audio_buffer_size));
+}
+
+function audio_buffer_underrun()
+{
+   if (!audio_buffer_adaptive) return;
+   audio_buffer_min_length_sec = Math.min(audio_buffer_max_length_sec, audio_buffer_min_length_sec + 0.15);
+   audio_buffer_stable_periods = 0;
+   audio_buffer_limits();
+}
+
+function audio_rtt_start()
+{
+   var now = (new Date()).getTime();
+   if (audio_rtt_sent == 0 || now - audio_rtt_sent > 10000) audio_rtt_sent = now;
+}
+
+function audio_rtt_done(ws)
+{
+   if (!ws || ws.stream != 'SND' || audio_rtt_sent == 0) return;
+   var rtt = (new Date()).getTime() - audio_rtt_sent;
+   audio_rtt_sent = 0;
+   if (rtt < 0 || rtt > 10000) return;
+   audio_rtt_ms = rtt;
+   audio_buffer_rtt_sec = rtt / 1000;
+   audio_buffer_limits();
+}
+
+function audio_note_arrival(expected_ms)
+{
+   var now = (new Date()).getTime();
+   if (audio_buffer_adaptive && audio_last_arrival_ms && expected_ms > 0) {
+      var error = Math.abs(now - audio_last_arrival_ms - expected_ms);
+      if (error <= 1000) {
+         var sample = error / 1000;
+         audio_buffer_jitter_sec = audio_buffer_jitter_sec ?
+            0.8 * audio_buffer_jitter_sec + 0.2 * sample : sample;
+         audio_buffer_limits();
+      }
+   }
+   audio_last_arrival_ms = now;
+}
+
 function audio_init(is_local, less_buffering, compression)
 {
    audio_running = false;
@@ -238,8 +304,6 @@ function audio_init(is_local, less_buffering, compression)
    console.log('--------------------------');
    if (audio.d) console.log('AUDIO audio_init CALLED audio_init_disconnect='+ audio_init_disconnect +' is_local='+ is_local +' less_buffering='+ less_buffering +' compression='+ compression);
 
-   less_buffering = true;
-   
    if (audio.d) console.log('AUDIO audio_init LAST audio_last_is_local='+ audio_last_is_local +' audio_last_compression='+ audio_last_compression);
    if (is_local == null) is_local = audio_last_is_local;
    audio_last_is_local = is_local;
@@ -293,6 +357,13 @@ function audio_init(is_local, less_buffering, compression)
    audio_change_sq_UI_latch = false;
    audio_last_sq = undefined;    // so set true/false first time
    audio_firefox_watchdog = 0;
+   audio_buffer_adaptive = true;
+   audio_buffer_rtt_sec = 0;
+   audio_buffer_jitter_sec = 0;
+   audio_rtt_sent = 0;
+   audio_rtt_ms = 0;
+   audio_last_arrival_ms = 0;
+   audio_buffer_stable_periods = 0;
    
 	kiwi_clearInterval(audio_stats_interval);
    if (audio_init_disconnect) {
@@ -311,6 +382,7 @@ function audio_init(is_local, less_buffering, compression)
       abuf = parseFloat(a2[0]);
       if (!isNaN(abuf) && abuf >= 0.15 && abuf <= 5.0) {
          console.log('AUDIO override abuf='+ a);
+         audio_buffer_adaptive = false;
          var max = abuf * 3;
          if (a2.length >= 2) {
             var m = parseFloat(a2[1]);
@@ -346,28 +418,30 @@ function audio_init(is_local, less_buffering, compression)
    
       if (buffering_scheme == 2) {
          audio_buffer_size = audio.buffer_size;
-         audio_buffer_min_length_sec = 0.25;    // min_nbuf = 2 @ 44.1 kHz
+         audio_buffer_min_length_sec = 0.12;
          audio_buffer_max_length_sec = 2.00;
-         scheme_s = 'less buf, local';
+         scheme_s = 'adaptive, local';
       } else
       
       if (buffering_scheme == 1) {
          audio_buffer_size = audio.buffer_size;
-         audio_buffer_min_length_sec = 0.35;    // min_nbuf = 4 @ 44.1 kHz
+         audio_buffer_min_length_sec = 0.25;
          audio_buffer_max_length_sec = 3.00;
-         scheme_s = 'less buf, remote';
+         scheme_s = 'adaptive, remote';
       } else
       
       if (buffering_scheme == 0) {
          audio_buffer_size = audio.buffer_size;
-         audio_buffer_min_length_sec = 0.85;    // min_nbuf = 5 @ 44.1 kHz
-         audio_buffer_max_length_sec = 3.40;
-         scheme_s = 'more buf';
+         audio_buffer_min_length_sec = is_local? 0.20 : 0.35;
+         audio_buffer_max_length_sec = is_local? 2.00 : 3.00;
+         scheme_s = is_local? 'adaptive, local' : 'adaptive, remote';
       }
    }
+
+   audio_buffer_base_length_sec = audio_buffer_min_length_sec;
    
-	audio_data = new Int16Array(audio_buffer_size);
-	audio_data_unsquelched = new Int16Array(audio_buffer_size);
+	audio_data = new Int16Array(audio_input_buffer_size);
+	audio_data_unsquelched = new Int16Array(audio_input_buffer_size);
 	audio_last_output_buffer = new Float32Array(audio_buffer_size)
 	audio_last_output_buffer2 = new Float32Array(audio_buffer_size)
 	audio_silence_buffer = new Float32Array(audio_buffer_size);
@@ -459,8 +533,7 @@ function audio_rate(input_rate)
 	   audio_resample_ratio = 1;
 	}
 
-   audio_min_nbuf = Math.ceil((audio_buffer_min_length_sec * audio_output_rate) / audio_buffer_size);
-   audio_max_nbuf = Math.ceil((audio_buffer_max_length_sec * audio_output_rate) / audio_buffer_size);
+   audio_buffer_limits();
 	console.log('AUDIO audio_input_rate='+ audio_input_rate +' audio_output_rate='+ audio_output_rate);
 	console.log('AUDIO min_length_sec='+ audio_buffer_min_length_sec +'('+ audio_min_nbuf +' bufs) max_length_sec='+ audio_buffer_max_length_sec +'('+ audio_max_nbuf +' bufs)');
 }
@@ -648,6 +721,7 @@ function audio_onprocess(ev)
 	if (audio_started && audio_prepared_buffers.length == 0) {
 		audio_underrun_errors++;
       //kiwi_log('AUDIO UNDERRUN BUFFERING');
+      if (!audio_buffering) audio_buffer_underrun();
       audio_buffering = true;
 	}
 
@@ -730,6 +804,17 @@ function audio_periodic()
    }
    
    //if (audio_watchdog_restart) { console.log('audio_watchdog_restart '+ audio_watchdog_restart_cnt); audio_watchdog_restart_cnt++; }
+
+   if (!audio_buffering && audio_prepared_buffers.length > audio_min_nbuf + 1) {
+      audio_buffer_stable_periods++;
+      if (audio_buffer_stable_periods >= 10) {
+         audio_buffer_min_length_sec = Math.max(audio_buffer_base_length_sec, audio_buffer_min_length_sec - 0.05);
+         audio_buffer_stable_periods = 0;
+         audio_buffer_limits();
+      }
+   } else {
+      audio_buffer_stable_periods = 0;
+   }
 
    //console.log('AUDIO FLUSH');
 	var overran = false;
@@ -952,10 +1037,12 @@ function audio_recv(data, ws, firstChars)
       }
 	}
 	
+	var packet_samps = audio_mode_iq? samps / 2 : samps;
+	audio_note_arrival((packet_samps / audio_input_rate) * 1000);
 	audio_prepare(audio_data, samps, seq, flags, smeter);
 
 	if (!audio_started) {
-	   var enough_buffered = audio_prepared_buffers.length > audio_min_nbuf;
+	   var enough_buffered = audio_prepared_buffers.length >= audio_min_nbuf;
 	   //console.log('ASTART eb='+ enough_buffered +' len='+ audio_prepared_buffers.length);
 	   if (enough_buffered)
 		   audio_start();
@@ -974,14 +1061,12 @@ function audio_recv(data, ws, firstChars)
       wf_audio_FFT(audio_data, samps);
    }
 	
-	audio_record(audio_compression);
+	audio_record(samps);
 }
 
-function audio_record(compressed)
+function audio_record(samples)
 {
 	// Recording hooks
-   var samples = audio_mode_iq ? 1024 : (compressed ? 2048 : 512);
-
    // maintain the pre-record / pre-squelch buffer
    var pre_record_buffer = function() {
       if (!kiwi.pre_buf) return;
@@ -1068,7 +1153,7 @@ function audio_record(compressed)
             kiwi.pre_ping_pong = 0;
 	      }
 
-         // There are 2048 or 512 little-endian samples in each audio_data, the rest of the elements are zeroes
+         // Only the first samples elements of audio_data are valid; later elements are ignored
          for (var i = 0; i < samples; ++i) {
             window.recording_meta.data.setInt16(window.recording_meta.offset, audio_data[i], true);
             window.recording_meta.offset += 2;
@@ -1377,7 +1462,7 @@ function audio_prepare(data, data_len, seq, flags, smeter)
 	}
 
 	if (audio_buffering) {
-	   var enough_buffered = audio_prepared_buffers.length > audio_min_nbuf;
+	   var enough_buffered = audio_prepared_buffers.length >= audio_min_nbuf;
 	   //console.log('BUFFERING eb='+ enough_buffered +' len='+ audio_prepared_buffers.length +' audio_started='+ audio_started);
 	   if (enough_buffered) {
 	      //console.log('AUDIO BUFFERING ('+ audio_min_nbuf +') complete');

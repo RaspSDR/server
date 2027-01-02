@@ -31,6 +31,7 @@ Boston, MA  02110-1301, USA.
 #include "cfg.h"
 #include "str.h"
 #include "rx.h"
+#include "rx_sound.h"
 #include "clk.h"
 #include "ext_int.h"
 #include "printf.h"
@@ -106,7 +107,7 @@ void webserver_connection_cleanup(conn_t* c) {
 
 // c2s
 // client to server
-// 1) websocket: {SET, SND, W/F, EXT, ADM, MFG} messages sent from .js via {msg,snd,wf,ext}_send(), received via websocket connection threads
+// 1) websocket: {SET, SND, W/F, EXT, ADM, MFG} messages sent from .js via {msg,snd,wf,ext}_send(), received by the web_server() poll task
 //		no response returned (unless s2c send_msg*() done)
 // 2) HTTP GET: normal browser file downloads, response returned (e.g. .html, .css, .js, images files)
 // 3) HTTP GET: AJAX requests, response returned (e.g. "GET /status")
@@ -157,9 +158,17 @@ void app_to_web(conn_t* c, char* s, int sl) {
         }
     }
     // printf("app_to_webinternal_connection %s sl=%d\n", rx_conn_type(c), sl);
-    nbuf_allocq(&c->s2c, s, sl);
+    bool ovfl = nbuf_allocq(&c->s2c, s, sl);
+    if (ovfl && (c->type == STREAM_SOUND || c->type == STREAM_MONITOR)) {
+        cprintf(c, "S2C overflow, closing %s connection\n", rx_conn_type(c));
+        c->stop_data = TRUE;
+        c->kick = TRUE;
+        if (c->mc != NULL) rx_server_websocket(WS_MODE_CLOSE, c->mc);
+    }
     // NextTask("s2c");
 }
+
+#define WEB_SEND_HIGH_WAT (32 * 1024)
 
 
 // event requests _from_ web server:
@@ -196,10 +205,12 @@ static int iterate_callback(struct mg_connection* mc, enum mg_event evt) {
     if (evt == MG_POLL && mc->is_websocket) {
         conn_t* c = rx_server_websocket(WS_MODE_LOOKUP, mc);
         if (c == NULL) return MG_FALSE;
+        bool audio_stream = (c->type == STREAM_SOUND || c->type == STREAM_MONITOR);
 
         evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", "iterate_callback..");
         while (TRUE) {
             if (c->stop_data) break;
+            if (audio_stream && mg_websocket_pending(mc) > WEB_SEND_HIGH_WAT) break;
             nb = nbuf_dequeue(&c->s2c);
             // printf("s2c CHK port %d nb %p\n", mc->remote_port, nb);
 
@@ -217,9 +228,9 @@ static int iterate_callback(struct mg_connection* mc, enum mg_event evt) {
                         c->audio_check = true;
                     }
                     double audio_rate = ext_update_get_sample_rateHz(c->rx_channel);
-                    u4_t expected1 = c->audio_epoch + (u4_t)((1.0 / audio_rate * (512 * 4) * c->audio_pkts_sent) * 1000.0);
+                    u4_t expected1 = c->audio_epoch + (u4_t)((1.0 / audio_rate * SND_PKT_SAMPS * c->audio_pkts_sent) * 1000.0);
                     s4_t diff1 = (s4_t)(now - expected1);
-                    u4_t expected2 = (u4_t)((1.0 / audio_rate * (512 * 4)) * 1000.0);
+                    u4_t expected2 = (u4_t)((1.0 / audio_rate * SND_PKT_SAMPS) * 1000.0);
                     s4_t diff2 = c->audio_last_time ? (s4_t)((now - c->audio_last_time) - expected2) : 0;
                     c->audio_last_time = now;
 #define DIFF1 30

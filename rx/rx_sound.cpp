@@ -509,7 +509,7 @@ void c2s_sound(void* param) {
         int ns_out;
         int fir_pos;
 
-        do { // while (bc < LOOP_BC)
+        do { // while (bc < SND_PKT_BC)
             while (rx->wr_pos == rx->rd_pos) {
                 evSnd(EC_EVENT, EV_SND, -1, "rx_snd", "sleeping");
 
@@ -1316,7 +1316,7 @@ void c2s_sound(void* param) {
                 }
 #endif
 
-        } while (bc < LOOP_BC); // multiple loops when compressing
+        } while (bc < SND_PKT_BC);
 
         NextTask("s2c begin");
 

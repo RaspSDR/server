@@ -5457,6 +5457,7 @@ function color_between(first, second, percent)
 var afft = {
    init: false,
    comp_1x: false,
+   samps: 0,
    prev_lsb: false,
    audioFFT_dynload: {},
 
@@ -5533,7 +5534,8 @@ function wf_audio_FFT(audio_data, samps)
 
    var iq = ext_is_IQ_or_stereo_curmode();
    var lsb = ext_mode(cur_mode).LSB_SAL;
-   var fft_setup = (!afft.init || iq != afft.iq || audio_compression != afft.comp);
+   var compressed_fft = !iq && audio_compression && samps >= 2048;
+   var fft_setup = (!afft.init || iq != afft.iq || audio_compression != afft.comp || samps != afft.samps);
 
    if (fft_setup) {
       console.log('audio_FFT: SWITCHING iq='+ iq +' comp='+ audio_compression);
@@ -5546,7 +5548,7 @@ function wf_audio_FFT(audio_data, samps)
          afft.i_im = ooura32.vectorArrayFactory(afft.offt);
       } else {
          type = 'real';
-         afft.size = audio_compression? (afft.comp_1x? 2048 : 1024) : 512;
+         afft.size = compressed_fft? (afft.comp_1x? 2048 : 1024) : 512;
          afft.offt = ooura32.FFT(afft.size, {"type":"real", "radix":4});
          afft.i_re = ooura32.scalarArrayFactory(afft.offt);
       }
@@ -5563,6 +5565,7 @@ function wf_audio_FFT(audio_data, samps)
       
       afft.iq = iq;
       afft.comp = audio_compression;
+      afft.samps = samps;
       afft.init = true;
    }
 
@@ -5593,7 +5596,7 @@ function wf_audio_FFT(audio_data, samps)
       }
       waterfall_queue.push({ data:afft.pwr_dB, audioFFT:1, seq:0, spacing:0 });
    } else {
-      if (audio_compression) {
+      if (compressed_fft) {
          if (afft.comp_1x) {
             // 2048 real samples done as 1x 2048-pt FFT
             for (i = 0; i < 2048; i++) {
@@ -12480,6 +12483,9 @@ function owrx_msg_cb(param, ws)     // #msg-proc
          var p = param[1].split(',');
 			audio_adpcm_state(+p[0], +p[1]);
 			break;
+		case "keepalive":
+			audio_rtt_done(ws);
+			break;
 		case "audio_passband":
          var p = param[1].split(',');
 			audio_recompute_LPF(1, +p[0], +p[1]);
@@ -12589,8 +12595,12 @@ var need_status = true;
 function send_keepalive()
 {
 	for (var i=0; i<1; i++) {
-		if (!ws_snd.up || snd_send("SET keepalive") < 0)
+		if (!ws_snd.up) break;
+		audio_rtt_start();
+		if (snd_send("SET keepalive") < 0) {
+			audio_rtt_sent = 0;
 			break;
+		}
 	
 		// these are done here because we know the audio connection is up and can receive messages
 		if (need_geo && kiwi_geo() != "") {

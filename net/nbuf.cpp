@@ -184,7 +184,7 @@ static bool nbuf_enqueue(ndesc_t* nd, nbuf_t* nb) {
     return ovfl;
 }
 
-void nbuf_allocq(ndesc_t* nd, char* s, int sl) {
+bool nbuf_allocq(ndesc_t* nd, char* s, int sl) {
     lock_holder holder(nd->lock);
 
     check_ndesc(nd);
@@ -215,6 +215,8 @@ void nbuf_allocq(ndesc_t* nd, char* s, int sl) {
         kiwi_ifree(nb->buf, "nbuf:buf");
         nbuf_free(nb);
     }
+
+    return ovfl;
 }
 
 nbuf_t* nbuf_dequeue(ndesc_t* nd) {

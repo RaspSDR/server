@@ -33,8 +33,6 @@ Boston, MA  02110-1301, USA.
 #define CMD_AR_OK    0x10
 #define CMD_ALL      (CMD_FREQ | CMD_MODE | CMD_PASSBAND | CMD_AGC | CMD_AR_OK)
 
-#define LOOP_BC 1024
-
 extern str_hash_t snd_cmd_hash;
 extern CAgc m_Agc[MAX_RX_CHANS];
 extern CNoiseProc m_NoiseProc_snd[MAX_RX_CHANS];

@@ -38,6 +38,9 @@ Boston, MA  02110-1301, USA.
 
 #define MODE_FLAGS_SAM 0x0000000f
 
+#define SND_PKT_SAMPS FASTFIR_OUTBUF_SIZE
+#define SND_PKT_BC (SND_PKT_SAMPS / 2)
+
 
 typedef struct {
     struct {

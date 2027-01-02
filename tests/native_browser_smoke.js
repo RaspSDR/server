@@ -805,15 +805,15 @@ function fetchJson(url) {
                     window.kiwi.pre_ping_pong = 0;
                     for (let i = 0; i < 512; i++)
                         window.audio_data_unsquelched[i] = 1000 + i;
-                    audio_record(false);
+                    audio_record(512);
                     for (let i = 0; i < 512; i++)
                         window.audio_data_unsquelched[i] = 2000 + i;
-                    audio_record(false);
+                    audio_record(512);
 
                     window.audio_last_sq = false;
                     for (let i = 0; i < 512; i++)
                         window.audio_data[i] = 3000 + i;
-                    audio_record(false);
+                    audio_record(512);
 
                     let preSequenceMatches = true;
                     for (let i = 0; i < 768; i++) {

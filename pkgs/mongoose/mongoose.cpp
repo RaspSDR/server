@@ -3194,6 +3194,11 @@ size_t mg_websocket_write(struct mg_connection *conn, int opcode,
     return MG_CONN_2_CONN(conn)->ns_conn->send_iobuf.len;
 }
 
+size_t mg_websocket_pending(struct mg_connection *conn) {
+    lock_holder holder(mongoose_lock);
+    return MG_CONN_2_CONN(conn)->ns_conn->send_iobuf.len;
+}
+
 size_t mg_websocket_printf(struct mg_connection *conn, int opcode,
                            const char *fmt, ...) {
   char mem[4192], *buf = mem;

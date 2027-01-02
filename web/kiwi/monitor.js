@@ -70,7 +70,7 @@ function kiwi_monitor()
       if (kiwi.queued) msg_send('SET MON_QPOS');
    }, 2500);
    
-   ws_any().msg_cb = function(msg_a) {
+   ws_any().msg_cb = function(msg_a, ws) {
       var a = msg_a[1]? msg_a[1].split(',') : null;
       switch (msg_a[0]) {
 
@@ -137,7 +137,7 @@ function kiwi_monitor()
 
          default:
             //console.log('>>> FWD OWRX '+ msg_a[0]);
-            owrx_msg_cb(msg_a);
+            owrx_msg_cb(msg_a, ws);
             break;
       }
    };

@@ -389,7 +389,7 @@ void rx_sound_cmd(conn_t* conn, double frate, int n, char* cmd) {
                         break;
                     }
                     float squelch_tail = _squelch_param;
-                    s->tail_delay = roundf(squelch_tail * snd_rate / LOOP_BC);
+                    s->tail_delay = roundf(squelch_tail * snd_rate / SND_PKT_SAMPS);
                     s->squelch_on_seq = -1;
                     s->sq_changed = true;
                     // cprintf(conn, " squelch_tail=%.2f tail_delay=%d", squelch_tail, s->tail_delay);

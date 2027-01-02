@@ -71,6 +71,8 @@ assert(/^\s*nginx"?$/m.test(packager), 'the package does not declare its nginx d
 const nginx_service = read('packaging/apkovl/etc/init.d/web888-nginx');
 const nginx_conf = read('packaging/nginx/web888.conf');
 assert(/command="\/usr\/sbin\/nginx"/.test(nginx_service), 'the nginx service has no nginx command');
+assert(/while \[ ! -r "\$handoff" \]; do/.test(nginx_service), 'the nginx service does not wait for the backend handoff');
+assert(/attempt" -ge 30/.test(nginx_service), 'the nginx service handoff wait is not bounded');
 assert(/auth_request \/_web888_auth;/.test(nginx_conf), 'nginx does not gate requests with auth_request');
 assert(/proxy_set_header X-Web888-Proxy nginx;/.test(nginx_conf), 'nginx does not mark trusted proxy requests');
 assert(!/\b(ssl|https)\b/i.test(nginx_conf), 'the initial nginx configuration must remain HTTP-only');

@@ -18,10 +18,15 @@ start_pre() {
     checkpath -d -m 0755 /tmp/kiwi.data /tmp/kiwi.data/nginx /tmp/kiwi.data/webroot
 
     handoff=/tmp/kiwi.data/web888-proxy
-    if [ ! -r "$handoff" ]; then
-        eerror "receiver backend handoff is missing: $handoff"
-        return 1
-    fi
+    attempt=0
+    while [ ! -r "$handoff" ]; do
+        attempt=$((attempt + 1))
+        if [ "$attempt" -ge 30 ]; then
+            eerror "receiver backend handoff is missing: $handoff"
+            return 1
+        fi
+        sleep 1
+    done
 
     port=$(sed -n 's/^port=//p' "$handoff")
     backend=$(sed -n 's/^backend=//p' "$handoff")

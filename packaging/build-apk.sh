@@ -162,6 +162,22 @@ for entry in "$@"; do
     total=$((total + $(wc -c < "$staging/$dest")))
 done
 
+# nginx will serve this tree after the migration.  Keep all currently servable
+# assets together, including the always/always2 graphics and fonts that are
+# separate from the minified htdoc inputs.  Runtime configuration and secrets
+# under /root/config are deliberately not package content.
+webroot_src="$build_dir/htdoc"
+webroot_dest="usr/share/web888"
+test -d "$webroot_src" || {
+    echo "error: '$webroot_src' is missing; rebuild the receiver before packaging" >&2
+    exit 1
+}
+mkdir -p "$staging/$webroot_dest"
+cp -R "$webroot_src/." "$staging/$webroot_dest/"
+webroot_size=$(find "$staging/$webroot_dest" -type f -exec wc -c {} + |
+    awk '{ size += $1 } END { print size + 0 }')
+total=$((total + webroot_size))
+
 # 'size' is what apk tells the operator the installation costs.  A package built
 # by abuild counts the directory inodes it creates as well, so the total here
 # has to or the receiver reports an installed size that is a few tens of

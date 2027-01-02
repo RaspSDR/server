@@ -101,6 +101,20 @@ assert(dests.has('usr/lib/libliquid.so'), 'the package installs no usr/lib/libli
 assert(!/libfdk-aac\.so$/.test([ ...dests ].join('\n')),
     'a library without its soname is not what DT_NEEDED asks for');
 
+// The nginx front end needs a complete disk-backed asset tree in the package.
+// Keep the source lists and the packager destination pinned here so a future
+// asset-list change cannot silently leave files out of the apk.
+assert(/FILES_WEBROOT_ALWAYS/.test(cmakelists),
+    'CMake does not define the complete web-root asset list');
+assert(/add_custom_target\(webroot_target/.test(cmakelists),
+    'the build does not generate the complete web root');
+const webroot_dest = packager.match(/^webroot_dest="?([^"\s]+)"?$/m);
+assert(webroot_dest, 'the packager does not name its web-root destination');
+assert.strictEqual(webroot_dest[1], 'usr/share/web888',
+    'the web root must be package content under /usr, not /etc or the card');
+assert(/cp -R "\$webroot_src\/\." "\$staging\/\$webroot_dest\/"/.test(packager),
+    'the packager does not copy the complete generated web root');
+
 // No /etc path is package content, and an update reaches those files some other
 // way. Two measured reasons, both recorded in packaging/apkovl/etc/init.d/web888-install:
 //

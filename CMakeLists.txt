@@ -755,6 +755,29 @@ file(GLOB FILES_ALWAYS RELATIVE ${UPSTREAM_DIR}/web
     ${UPSTREAM_DIR}/web/pkgs/text-security/text-security-disc.woff
 )
 
+# Keep a complete, disk-backed copy of every asset the current server can serve.
+# The embedded tables remain in use for now; the nginx migration will eventually
+# use this tree instead of the embedded copies.
+set(FILES_WEBROOT_ALWAYS ${FILES_ALWAYS} ${FILES_ALWAYS2})
+foreach(file ${FILES_WEBROOT_ALWAYS})
+    get_filename_component(FOLDER ${file} DIRECTORY)
+    file(MAKE_DIRECTORY "${PROJECT_BINARY_DIR}/htdoc/${FOLDER}")
+    add_custom_command(
+        OUTPUT "${PROJECT_BINARY_DIR}/htdoc/${file}"
+        DEPENDS "${UPSTREAM_DIR}/web/${file}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${UPSTREAM_DIR}/web/${file}"
+            "${PROJECT_BINARY_DIR}/htdoc/${file}"
+        COMMENT "Copying web asset ${file} to htdoc"
+    )
+    list(APPEND FILES_WEBROOT_OUTPUT "${PROJECT_BINARY_DIR}/htdoc/${file}")
+endforeach()
+list(REMOVE_DUPLICATES FILES_WEBROOT_OUTPUT)
+add_custom_target(webroot_target DEPENDS
+    ${FILES_EMBED_FILES_OUTPUT} ${FILES_WEBROOT_OUTPUT}
+)
+add_dependencies(websdr.bin webroot_target)
+
 list(SORT FILES_ALWAYS)
 SET(FILES_ALWAYS_FULLPATH ${FILES_ALWAYS})
 LIST(TRANSFORM FILES_ALWAYS_FULLPATH PREPEND ${UPSTREAM_DIR}/web/)

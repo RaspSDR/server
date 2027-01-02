@@ -400,7 +400,7 @@ static void PSKreport(void *param)      // task
     pr->send_info_desc_interval = 60;
     s4_t delta_msec = 0;
     
-    struct mg_connection *mg = web_connect(pr->upload_url);
+    struct web_connection *udp = web_udp_connect(pr->upload_url);
 
 	while (1) {
         pr->send_info_desc_interval--;
@@ -463,9 +463,9 @@ static void PSKreport(void *param)      // task
             pr->spots[ping_pong], pr->sent_info_desc[ping_pong]? "(and info desc) " : "", pr->upload_url);
         pr->sent_info_desc[ping_pong] = false;
         pr->spots[ping_pong] = 0;
-        size_t n = mg_write(mg, bbp, total_len);
+        size_t n = web_udp_write(udp, bbp, total_len);
         if (n != (size_t) total_len) {
-            printf("PSKReporter: mg_write of %d bytes returned %d\n", total_len, (int)n);
+            printf("PSKReporter: UDP write of %d bytes returned %d\n", total_len, (int)n);
         }
         
         for (int rxc = 0; rxc < MAX_RX_CHANS; rxc++) {

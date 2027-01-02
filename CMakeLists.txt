@@ -331,7 +331,6 @@ file(GLOB_RECURSE KIWI_SRCS
     "${UPSTREAM_DIR}/si5351/*.cpp"
 
     "${UPSTREAM_DIR}/pkgs/sdrpp_server/*.cpp"
-    "${UPSTREAM_DIR}/pkgs/mongoose/*.cpp"
     "${UPSTREAM_DIR}/pkgs/sha256/*.cpp"
     "${UPSTREAM_DIR}/pkgs/mqtt-c/*.c"
 )
@@ -398,7 +397,6 @@ set(KIWI_INCLUDE_DIRS
     "${UPSTREAM_DIR}/extensions/DRM/dream/resample"
 
     "${UPSTREAM_DIR}/pkgs/jsmn"
-    "${UPSTREAM_DIR}/pkgs/mongoose"
     "${UPSTREAM_DIR}/pkgs/sha256"
     "${UPSTREAM_DIR}/pkgs/utf8/"
     "${UPSTREAM_DIR}/pkgs/mqtt-c/"
@@ -486,11 +484,15 @@ set(DIR_DATA /tmp/kiwi.data)
 if(NATIVE_HARNESS)
     set(RUNTIME_CFG_DIR "${PROJECT_BINARY_DIR}/config")
     set(RUNTIME_SAMPLES_DIR "${PROJECT_BINARY_DIR}/config/samples")
+    set(RUNTIME_WEBROOT_DIR "${PROJECT_BINARY_DIR}/htdoc")
+    set(RUNTIME_RENDERED_WEBROOT "${PROJECT_BINARY_DIR}/rendered-webroot")
     # the harness runs the programs where the build put them
     set(RUNTIME_BIN_DIR "${PROJECT_BINARY_DIR}")
 else()
     set(RUNTIME_CFG_DIR "/root/config")
     set(RUNTIME_SAMPLES_DIR "/media/mmcblk0p1/config/samples")
+    set(RUNTIME_WEBROOT_DIR "/usr/share/web888")
+    set(RUNTIME_RENDERED_WEBROOT "/tmp/kiwi.data/webroot")
     # Every program the receiver runs is owned by the web888-server package
     # (packaging/build-apk.sh), installed into /usr by the same apk mechanism
     # that installs gpsd and chrony. Nothing the server starts is looked up on
@@ -509,7 +511,7 @@ file(WRITE ${PROJECT_BINARY_DIR}/version.h
 )
 
 # The services the receiver's boot reads out of /etc: the one that installs the
-# web888-server package, and the two that run the programs it installs.
+# web888-server package, the receiver and GPS services, and the nginx front end.
 #
 # None of them is package content. That is two measured reasons, and they are the
 # same kind of failure: a service the boot cannot see is a service that is
@@ -536,7 +538,7 @@ file(WRITE ${PROJECT_BINARY_DIR}/version.h
 # made both appear. A service therefore has to be in /etc/init.d before openrc
 # first reads it, which means the apkovl rather than the package.
 #
-# So these three reach a receiver as the copy the image build puts in the apkovl
+# So these services reach a receiver as the copy the image build puts in the apkovl
 # (../web-888/scripts/alpine.sh), plus the copy an update writes when the image it
 # runs on predates them. That second copy has to travel with the server that
 # writes it, which is why it is compiled in here rather than read from the card or
@@ -550,6 +552,7 @@ set(KIWI_APKOVL_SERVICE_FILES
     "${UPSTREAM_DIR}/packaging/apkovl/etc/init.d/web888-install"
     "${UPSTREAM_DIR}/packaging/apkovl/etc/init.d/sdrd"
     "${UPSTREAM_DIR}/packaging/apkovl/etc/init.d/gps-link"
+    "${UPSTREAM_DIR}/packaging/apkovl/etc/init.d/web888-nginx"
 )
 
 set(KIWI_APKOVL_SERVICE_DECLS "")
@@ -594,17 +597,15 @@ target_compile_definitions(websdr.bin PUBLIC
     DIR_CFG="${RUNTIME_CFG_DIR}"
     DIR_SAMPLES="${RUNTIME_SAMPLES_DIR}"
     DIR_BIN="${RUNTIME_BIN_DIR}"
+    WEB_ROOT_DIR="${RUNTIME_WEBROOT_DIR}"
+    RENDERED_WEBROOT="${RUNTIME_RENDERED_WEBROOT}"
     CFG_PREFIX=""
     DIR_DATA=STRINGIFY\(${DIR_DATA}\)
     BUILD_DIR="${PROJECT_BINARY_DIR}"
     COMPILE_HOST="${_host_name}"
-    MONGOOSE_USE_EXTRA_HTTP_HEADERS="Access-Control-Allow-Origin: *"
     EDATA_EMBED
 
     ${PLATFORM_DEFINES}
-
-    # Enable SSL
-    USE_SSL
 
     # for extensions
     DRM HAVE_DLFCN_H HAVE_MEMORY_H HAVE_STDINT_H HAVE_STDLIB_H HAVE_STRINGS_H
@@ -667,7 +668,6 @@ file(GLOB FILES_EMBED_HTML RELATIVE ${UPSTREAM_DIR}/web
     ${UPSTREAM_DIR}/web/openwebrx/robots.txt
     ${UPSTREAM_DIR}/web/kiwi/ip_blacklist.default.cjson
     ${UPSTREAM_DIR}/web/kiwi/admin.html
-    ${UPSTREAM_DIR}/web/kiwi/mfg.html
 )
 
 file(GLOB FILES_EMBED_MISC RELATIVE ${UPSTREAM_DIR}/web

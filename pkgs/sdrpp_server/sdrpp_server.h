@@ -20,6 +20,6 @@ Boston, MA  02110-1301, USA.
 #pragma once
 
 #include "types.h"
-#include "mongoose.h"
+#include "web/transport.h"
 
 void sdrpp_server_init(void);

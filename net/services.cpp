@@ -26,7 +26,6 @@ Boston, MA  02110-1301, USA.
 #include "timer.h"
 #include "web.h"
 #include "coroutines.h"
-#include "mongoose.h"
 #include "nbuf.h"
 #include "cfg.h"
 #include "net.h"
@@ -469,44 +468,6 @@ static void UPnP_port_open_task(void* param) {
     }
     kiwi_asfree(cmd_p);
 
-#ifdef USE_SSL
-    if (delete_nat) return;
-
-    if (net.use_ssl && net.port_ext != 80) {
-        asprintf(&cmd_p, "upnpc %s%s-a %s 80 80 TCP 2>&1",
-                 "-e KiwiSDR ",
-                 (net.pvt_valid == IPV6) ? "-6 " : "",
-                 net.ip_pvt);
-        printf("UPnP: %s\n", cmd_p);
-        status = non_blocking_cmd_func_forall("kiwi.UPnP", cmd_p, _UPnP_port_open, 0, POLL_MSEC(1000));
-        if (WIFEXITED(status) && (exit_status = WEXITSTATUS(status))) {
-            printf("UPnP_port_open_task: ACME HTTP-01 port exit_status=%d\n", exit_status);
-        }
-        else {
-            printf("UPnP_port_open_task: ACME HTTP-01 port status=%d\n", status);
-        }
-        kiwi_asfree(cmd_p);
-    }
-
-//#define TEST_HTTP_LOCAL
-#ifdef TEST_HTTP_LOCAL
-    if (net.use_ssl) {
-        asprintf(&cmd_p, "upnpc %s%s-a %s %d %d TCP 2>&1",
-                 "-e KiwiSDR ",
-                 (net.pvt_valid == IPV6) ? "-6 " : "",
-                 net.ip_pvt, net.port_http_local, net.port_http_local);
-        printf("UPnP: %s\n", cmd_p);
-        status = non_blocking_cmd_func_forall("kiwi.UPnP", cmd_p, _UPnP_port_open, 0, POLL_MSEC(1000));
-        if (WIFEXITED(status) && (exit_status = WEXITSTATUS(status))) {
-            printf("UPnP_port_open_task: local HTTP port %d exit_status=%d\n", exit_status);
-        }
-        else {
-            printf("UPnP_port_open_task: local HTTP port %d status=%d\n", status);
-        }
-        kiwi_asfree(cmd_p);
-    }
-#endif
-#endif
 }
 
 void UPnP_port(nat_delete_e nat_delete) {

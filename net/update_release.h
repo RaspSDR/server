@@ -142,7 +142,7 @@ typedef struct {
 } apk_install_t;
 
 // One of the /etc/init.d services the receiver's boot reads: the install service
-// for the package, and the two that run the programs the package installs. They
+// for the package, the receiver and GPS services, and the nginx front end. They
 // are named here rather than in the package because a service that arrives from a
 // package during a boot is a service openrc does not know about: it caches the
 // dependency tree before the boot runlevel installs anything, and a service

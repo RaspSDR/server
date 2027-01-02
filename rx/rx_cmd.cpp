@@ -147,7 +147,7 @@ void rx_common_init(conn_t* conn) {
 bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
     int i, j, n;
     const char* stream_name = rx_streams[stream_type].uri;
-    struct mg_connection* mc = conn->mc;
+    struct web_connection* mc = conn->mc;
     char* sb;
     int slen;
     bool err;
@@ -314,6 +314,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
             bool is_local = false;
             bool is_password = false;
             bool log_auth_attempt, pwd_debug;
+            char* auth_ip = conn->remote_ip;
 
 #define pwd_printf(fmt, ...) \
     cprintf(conn, fmt, ##__VA_ARGS__)
@@ -353,7 +354,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
                 if (n >= 1) {
                     admin_ip[n] = '\0';
                     if (admin_ip[n - 1] == '\n') admin_ip[n - 1] = '\0';
-                    if (isLocal_ip(admin_ip) && strcmp(ip_remote(mc), admin_ip) == 0) {
+                    if (isLocal_ip(admin_ip) && strcmp(auth_ip, admin_ip) == 0) {
                         is_local_e = IS_LOCAL;
                         is_local = true;
                         restricted_ip_match = true;
@@ -366,11 +367,7 @@ bool rx_common_cmd(int stream_type, conn_t* conn, char* cmd) {
 
             if (check_ip_against_interfaces) {
 
-                // SECURITY: call isLocal_if_ip() using mc->remote_ip [via ip_remote(mc)] NOT conn->remote_ip
-                // because the latter could be spoofed via X-Real-IP / X-Forwarded-For to look like a local address.
-                // For a non-local connection mc->remote_ip is 127.0.0.1 when the frp proxy is used
-                // so it will never be considered a local connection.
-                is_local_e = isLocal_if_ip(conn, ip_remote(mc), (log_auth_attempt || pwd_debug) ? "PWD" : NULL);
+                is_local_e = isLocal_if_ip(conn, auth_ip, (log_auth_attempt || pwd_debug) ? "PWD" : NULL);
 
                 if (conn->force_notLocal) {
                     is_local_e = IS_NOT_LOCAL;

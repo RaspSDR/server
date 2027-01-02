@@ -1680,10 +1680,6 @@ function network_html()
 					w3_input_get('', 'Internal port', 'adm.port', 'admin_int_cb'),
 					w3_input_get('', 'External port', 'adm.port_ext', 'admin_int_cb')
 				),
-				w3_divs('id-net-ssl-vis w3-hide/ w3-center w3-restart',
-					w3_switch_label_get_param('id-net-ssl w3-center', 'Enable HTTPS/SSL on<br>network connections?',
-					   'Yes', 'No', 'adm.use_ssl', true, false, 'network_use_ssl_cb')
-				),
 				w3_switch_label('w3-center', 'Auto add NAT rule<br>on firewall / router?', 'Yes', 'No', 'adm.auto_add_nat', adm.auto_add_nat, 'network_auto_nat_cb'),
             w3_switch_label_get_param('w3-center', 'IP address<br>(only static IPv4 for now)',
                'DHCP', 'Static', 'adm.ip_address.use_static', 0, false, 'network_use_static_cb'),
@@ -1695,12 +1691,6 @@ function network_html()
                w3_input_get('w3-encrypted', 'Wifi Password', 'adm.wifi_password', 'w3_string_set_cfg_cb')
             )
 			),
-			w3_div('id-net-ssl-container w3-restart w3-hide',
-            w3_inline('w3-halign-space-between w3-margin-bottom w3-text-teal/',
-               w3_input_get('', 'Local port (HTTP)', 'adm.port_http_local', 'admin_int_cb')
-            )
-         ),
-			
 			w3_div('id-net-static w3-hide',
 			   w3_div('',
                w3_third('w3-margin-B-8 w3-text-teal', 'w3-container',
@@ -1841,28 +1831,6 @@ function network_html()
             'ui-admin-section-wide') +
       '</div>';
 	return w3_div('id-network w3-hide ui-admin-network', content);
-}
-
-function network_ssl_container_init()
-{
-   var show = dbgUs;
-   w3_hide2('id-net-ssl-vis', !show);
-
-   var use_ssl = show && adm.use_ssl;
-   var s = '';
-   if (use_ssl) s = ' (HTTPS)';
-   w3_innerHTML('id-adm.port-label', 'Internal port'+ s);
-   w3_innerHTML('id-adm.port_ext-label', 'External port'+ s);
-   w3_hide2('id-net-ssl-container', !use_ssl);
-}
-
-function network_use_ssl_cb(path, idx, first)
-{
-   if (first) return;
-	var use_ssl = (+idx == 0);
-	console.log('network_use_ssl_cb use_ssl='+ use_ssl);
-   admin_bool_cb(path, use_ssl);
-   network_ssl_container_init();
 }
 
 function network_download_button_cb(id, idx, first)
@@ -2157,7 +2125,6 @@ function network_focus()
 {
    network_static_init();
 	network_port_open_init();
-	network_ssl_container_init();
 	network.status_interval = kiwi_setInterval(network_auto_nat_status_poll, 2000);
 }
 

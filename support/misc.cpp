@@ -29,7 +29,7 @@ Boston, MA  02110-1301, USA.
 #include "coroutines.h"
 #include "net.h"
 #include "debug.h"
-#include "mongoose.h"
+#include "web/transport.h"
 
 #include <sys/file.h>
 #include <fcntl.h>
@@ -121,7 +121,7 @@ void send_msg_buf(conn_t* c, char* s, int slen) {
         }
 
         if (cmd_debug) cmd_debug_print(c, s, slen, true);
-        mg_websocket_write(c->mc, WEBSOCKET_OPCODE_BINARY, s, slen);
+        web_websocket_write(c->mc, WEBSOCKET_OPCODE_BINARY, s, slen);
     }
 }
 
@@ -171,9 +171,9 @@ void send_msg_data2(conn_t *c, bool debug, u1_t cmd, u1_t *bytes2, int nbytes2, 
 	kiwi_ifree(buf, "send_msg_data2");
 }
 
-// sent direct to mg_connection -- only directly called in a few places where conn_t isn't available
+// sent direct to a web connection -- only directly called in a few places where conn_t isn't available
 // caution: never use an mprint() here as this will result in a loop
-void send_msg_mc(struct mg_connection* mc, bool debug, const char* msg, ...) {
+void send_msg_mc(struct web_connection* mc, bool debug, const char* msg, ...) {
     va_list ap;
     char* s;
 
@@ -182,7 +182,7 @@ void send_msg_mc(struct mg_connection* mc, bool debug, const char* msg, ...) {
     va_end(ap);
     size_t slen = strlen(s);
     if (debug) printf("send_msg_mc: %d <%s>\n", slen, s);
-    mg_websocket_write(mc, WEBSOCKET_OPCODE_BINARY, s, slen);
+    web_websocket_write(mc, WEBSOCKET_OPCODE_BINARY, s, slen);
     kiwi_asfree(s, "send_msg_mc");
 }
 
@@ -202,9 +202,9 @@ void send_msg_encoded(conn_t* conn, const char* dst, const char* cmd, const char
     kiwi_ifree(buf, "send_msg_encoded");
 }
 
-// sent direct to mg_connection -- only directly called in a few places where conn_t isn't available
+// sent direct to a web connection -- only directly called in a few places where conn_t isn't available
 // caution: never use an mprint() here as this will result in a loop
-void send_msg_mc_encoded(struct mg_connection* mc, const char* dst, const char* cmd, const char* fmt, ...) {
+void send_msg_mc_encoded(struct web_connection* mc, const char* dst, const char* cmd, const char* fmt, ...) {
     va_list ap;
     char* s;
 

@@ -257,6 +257,7 @@ bool is_installable_release_filename(const std::string& filename)
 extern const char kiwi_apkovl_web888_install[];
 extern const char kiwi_apkovl_sdrd[];
 extern const char kiwi_apkovl_gps_link[];
+extern const char kiwi_apkovl_web888_nginx[];
 
 const apkovl_service_t kiwi_apkovl_services[] = {
     { "etc/init.d/web888-install", "web888-install", "boot",    kiwi_apkovl_web888_install },
@@ -267,6 +268,7 @@ const apkovl_service_t kiwi_apkovl_services[] = {
     // CMakeLists.txt -- openrc has to read them before the package is installed.
     { "etc/init.d/sdrd",           "sdrd",           "default", kiwi_apkovl_sdrd },
     { "etc/init.d/gps-link",       "gps-link",       "default", kiwi_apkovl_gps_link },
+    { "etc/init.d/web888-nginx",   "web888-nginx",   "default", kiwi_apkovl_web888_nginx },
 
     { NULL, NULL, NULL, NULL }
 };
@@ -365,7 +367,7 @@ bool apkovl_services_need_change(const std::string& root_dir)
 //   the link, is protected by default: every link there is reported on its own.
 //
 //   A file a package owns, whose contents match its stored checksum, is not
-//   reported even when a '+' line names it. That is why none of these three is
+//   reported even when a '+' line names it. That is why none of these services is
 //   package content: 'lbu commit -d' is run by the admin network and iptables
 //   pages, and the moment a package owned one of these paths the next commit
 //   would leave the card without the script the boot needs. The other reason, in

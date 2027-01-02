@@ -96,6 +96,8 @@ audio-file libraries), `dumphfdl`, `gps-link-config.sh`, `libfdk-aac.so.2` and
 `libliquid.so`. The AIS decoder is built into `websdr.bin`; no separate AIS
 executable is installed. The extension receives one selected NFM channel:
 AIS 1 at 161.975 MHz or AIS 2 at 162.025 MHz.
+The package also carries the complete static web root and the nginx template
+and renderer under `/usr/share/web888-nginx`; it declares nginx as a dependency.
 
 A card built by an older image does not install packages by itself: it has no
 `/etc/init.d/web888-install`, and a server that predates this packaging has no

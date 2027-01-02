@@ -19,7 +19,7 @@ Boston, MA  02110-1301, USA.
 
 #pragma once
 
-// mongoose.h struct mg_connection *
+// web/transport.h struct web_connection *
 // types.h funcP_t
 
 #include "nbuf.h"           // ndesc_t
@@ -28,6 +28,7 @@ Boston, MA  02110-1301, USA.
 #include "update.h"         // update_check_e
 #include "datatypes.h"      // TYPECPX
 #include "rx_server_ajax.h" // AJAX_*
+struct web_connection;
 
 #include <sys/types.h>
 #include <regex.h>
@@ -43,7 +44,7 @@ typedef struct conn_st {
     int type;
     struct conn_st* other;
     int rx_channel;
-    struct mg_connection* mc;
+    struct web_connection* mc;
     bool internal_connection, internal_want_snd, internal_want_wf;
 
     char remote_ip[NET_ADDRSTRLEN];

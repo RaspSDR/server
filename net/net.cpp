@@ -26,11 +26,12 @@ Boston, MA  02110-1301, USA.
 #include "timer.h"
 #include "web.h"
 #include "coroutines.h"
-#include "mongoose.h"
+#include "web/transport.h"
 #include "nbuf.h"
 #include "cfg.h"
 #include "rx.h"
 #include "net.h"
+#include "proxy.h"
 #include "rx_util.h"
 
 #include <string.h>
@@ -694,46 +695,27 @@ char* DNS_lookup_result(const char* caller, const char* host, ip_lookup_t* ips) 
     return ips->backup ? ips->ip_list[0] : (char*)host;
 }
 
-char* ip_remote(struct mg_connection* mc) {
+char* ip_remote(struct web_connection* mc) {
     return kiwi_skip_over(mc->remote_ip, "::ffff:");
 }
 
-// CAUTION: returned remote_ip could be fake if X-Real-IP or X-Forwarded-For are spoofed
-bool check_if_forwarded(const char* id, struct mg_connection* mc, char* remote_ip) {
-    kiwi_strncpy(remote_ip, ip_remote(mc), NET_ADDRSTRLEN); // unforwarded
-    const char* x_real_ip = mg_get_header(mc, "X-Real-IP");
-    const char* x_forwarded_for = mg_get_header(mc, "X-Forwarded-For");
-    // printf("check_if_forwarded: x_real_ip=<%s> x_forwarded_for=<%s>\n", x_real_ip, x_forwarded_for);
-
-    int n = 0;
-    char* ip_r = NULL;
-
-    if (x_real_ip != NULL) {
-        // if (id != NULL) printf("%s: %s X-Real-IP %s\n", id, remote_ip, x_real_ip);
-        n = kstr_sscanf(x_real_ip, "%" NET_ADDRSTRLEN_S "ms", &ip_r);
+bool check_if_forwarded(const char* id, struct web_connection* mc, char* remote_ip) {
+    (void)id;
+    if (mc == NULL || remote_ip == NULL)
+        return false;
+    if (!web888_proxy_request_trusted(mc)) {
+        kiwi_strncpy(remote_ip, ip_remote(mc), NET_ADDRSTRLEN);
+        return true;
     }
+    return web888_forwarded_ip(ip_remote(mc), web_get_header(mc, "X-Real-IP"),
+                               web_get_header(mc, "X-Forwarded-For"), remote_ip, NET_ADDRSTRLEN);
+}
 
-    if (x_forwarded_for != NULL) {
-        // if (id != NULL) printf("%s: %s X-Forwarded-For %s\n", id, remote_ip, x_forwarded_for);
-        if (x_real_ip == NULL || n != 1) {
-            // take only client ip in case "X-Forwarded-For: client, proxy1, proxy2 ..."
-            n = kstr_sscanf(x_forwarded_for, "%" NET_ADDRSTRLEN_S "m[^, ]", &ip_r);
-        }
-    }
-
-    bool forwarded = false;
-    if (n == 1) {
-        if (strcmp(ip_r, "127.0.0.1") != 0) {
-            kiwi_strncpy(remote_ip, ip_r, NET_ADDRSTRLEN);
-            forwarded = true;
-        }
-        else {
-            // printf("check_if_forwarded: BOTH loopback? x_real_ip=<%s> x_forwarded_for=<%s>\n", x_real_ip, x_forwarded_for);
-        }
-    }
-
-    kiwi_asfree(ip_r);
-    return forwarded;
+bool web888_proxy_request_trusted(struct web_connection* mc)
+{
+    if (mc == NULL)
+        return false;
+    return web888_proxy_marker_trusted(ip_remote(mc), web_get_header(mc, "X-Web888-Proxy"));
 }
 
 
@@ -744,12 +726,13 @@ bool internal_conn_setup(u4_t ws, internal_conn_t* iconn, int instance, int port
                          const char* mode, int locut, int hicut, float freq_kHz,
                          const char* ident_user, const char* geoloc, const char* client,
                          int zoom, float cf_kHz, int min_dB, int max_dB, int wf_speed, int wf_comp) {
-    struct mg_connection *mc_fail, *mcs = NULL, *mcw = NULL, *mce = NULL;
+    struct web_connection *mc_fail, *mcs = NULL, *mcw = NULL, *mce = NULL;
     conn_t *csnd = NULL, *cwf, *cext;
     int local_port = port_base + instance * 3;
     u64_t tstamp = rx_conn_tstamp();
     bool ident_geo_sent = false;
     memset(iconn, 0, sizeof(internal_conn_t));
+    iconn->snd_mc.fd = iconn->wf_mc.fd = iconn->ext_mc.fd = -1;
 
     if (ws & ICONN_WS_SND) {
         mcs = &iconn->snd_mc;

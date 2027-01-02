@@ -90,6 +90,20 @@ add_executable(test_port_check
 target_include_directories(test_port_check PRIVATE ${KIWI_INCLUDE_DIRS})
 add_test(NAME port_check COMMAND test_port_check)
 
+add_executable(test_proxy
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_proxy.cpp
+    "${UPSTREAM_DIR}/net/proxy.cpp"
+)
+target_include_directories(test_proxy PRIVATE ${KIWI_INCLUDE_DIRS})
+add_test(NAME proxy COMMAND test_proxy)
+
+add_executable(test_transport_util
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_transport_util.cpp
+    "${UPSTREAM_DIR}/web/transport_util.cpp"
+)
+target_include_directories(test_transport_util PRIVATE ${KIWI_INCLUDE_DIRS})
+add_test(NAME transport_util COMMAND test_transport_util)
+
 add_executable(test_duc ${CMAKE_CURRENT_SOURCE_DIR}/test_duc.cpp
     "${UPSTREAM_DIR}/init/duc.cpp")
 target_include_directories(test_duc PRIVATE
@@ -108,7 +122,8 @@ add_test(NAME upnp COMMAND test_upnp)
 add_executable(test_cfg_zero ${CMAKE_CURRENT_SOURCE_DIR}/test_cfg_zero.cpp
     "${UPSTREAM_DIR}/init/cfg.cpp"
     "${UPSTREAM_DIR}/init/jsmn_ext.cpp"
-    "${UPSTREAM_DIR}/support/str.cpp")
+    "${UPSTREAM_DIR}/support/str.cpp"
+    "${UPSTREAM_DIR}/web/transport_util.cpp")
 target_include_directories(test_cfg_zero PRIVATE
     ${KIWI_INCLUDE_DIRS}
     "${UPSTREAM_DIR}/init"

@@ -24,7 +24,7 @@ Boston, MA  02110-1301, USA.
 #include "rx.h"
 #include "conn.h"
 #include "rx_sound.h"
-#include "mongoose.h"
+#include "web/transport.h"
 
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -97,8 +97,7 @@ typedef struct {
     bool pub_valid;
     char ip_pub[NET_ADDRSTRLEN];
     int port, port_ext;
-    int port_http_local;
-    bool use_ssl;
+    int port_backend;
 
     bool mac_valid;
     char mac[32], mac_no_delim[16];
@@ -177,12 +176,13 @@ int DNS_lookup(const char* domain_name, ip_lookup_t* r_ips, int n_ips, const cha
 char* DNS_lookup_result(const char* caller, const char* host, ip_lookup_t* ips);
 bool ip_match(const char* ip, ip_lookup_t* ips);
 
-char* ip_remote(struct mg_connection* mc);
-bool check_if_forwarded(const char* id, struct mg_connection* mc, char* remote_ip);
+char* ip_remote(struct web_connection* mc);
+bool check_if_forwarded(const char* id, struct web_connection* mc, char* remote_ip);
+bool web888_proxy_request_trusted(struct web_connection* mc);
 
 
 typedef struct {
-    struct mg_connection snd_mc, wf_mc, ext_mc;
+    struct web_connection snd_mc, wf_mc, ext_mc;
     conn_t *csnd, *cwf, *cext;
     void* param;
 } internal_conn_t;

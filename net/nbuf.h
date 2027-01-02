@@ -24,13 +24,13 @@ Boston, MA  02110-1301, USA.
 
 //#define NBUF_DEBUG
 
-struct mg_connection;
+struct web_connection;
 
 typedef struct nbuf_st {
 #ifdef NBUF_DEBUG
     u4_t magic;
 #endif
-    struct mg_connection* mc;
+    struct web_connection* mc;
     char* buf;
     u2_t len, ttl, id;
     bool done, expecting_done, dequeued, isFree;
@@ -44,7 +44,7 @@ typedef struct nbuf_st {
 } nbuf_t;
 
 typedef struct {
-    struct mg_connection* mc;
+    struct web_connection* mc;
     lock_t lock;
 #if NBUF_DEBUG
     u4_t magic_b;
@@ -57,7 +57,7 @@ typedef struct {
     bool ovfl, dbug;
 } ndesc_t;
 
-void ndesc_init(ndesc_t* nd, struct mg_connection* mc);
+void ndesc_init(ndesc_t* nd, struct web_connection* mc);
 void ndesc_register(ndesc_t* nd);
 
 void nbuf_init();

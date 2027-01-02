@@ -733,7 +733,7 @@ test('the panel authenticates before it asks the receiver for anything else', as
 });
 
 test('the receiver sends its text as binary frames, and the panel still reads it', async () => {
-    // support/misc.cpp: mg_websocket_write(..., WEBSOCKET_OPCODE_BINARY, ...) for
+    // support/misc.cpp: web_websocket_write(..., WEBSOCKET_OPCODE_BINARY, ...) for
     // every frame, "MSG badp=0" included. A page sees an ArrayBuffer for it, so an
     // id check is the only way to tell it from a sample block. Get this wrong and
     // the auth answer is thrown away, the setup is never sent and the receiver looks

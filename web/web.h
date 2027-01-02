@@ -20,7 +20,7 @@ Boston, MA  02110-1301, USA.
 #pragma once
 
 #include "embed.h"
-#include "mongoose.h"
+#include "web/transport.h"
 
 #define N_EXT 32
 
@@ -83,8 +83,8 @@ void web_to_app_done(conn_t* c, nbuf_t* nb);
 
 // server to client
 void app_to_web(conn_t* c, char* s, int sl);
-char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded);
-int web_request(struct mg_connection* mc, enum mg_event ev);
+char* rx_server_ajax(struct web_connection* mc, char* ip_forwarded);
+int web_request(struct web_connection* mc, enum web_event ev);
 void reload_index_params();
 void iparams_add(const char* id, char* val);
 
@@ -94,4 +94,3 @@ void web_server_init(ws_init_t type);
 void services_start();
 int web_served(conn_t* c);
 void web_served_clear_cache(conn_t* c);
-struct mg_connection* web_connect(const char* url);

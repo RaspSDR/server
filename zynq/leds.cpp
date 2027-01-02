@@ -25,7 +25,6 @@ Boston, MA  02110-1301, USA.
 #include "timer.h"
 #include "web.h"
 #include "coroutines.h"
-#include "mongoose.h"
 #include "nbuf.h"
 #include "cfg.h"
 #include "net.h"

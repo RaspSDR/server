@@ -427,7 +427,7 @@ bool _cfg_type_json(cfg_t* cfg, jsmntype_t jt_type, jsmntok_t* jt, const char** 
     if (jt->type == jt_type) {
         int n = jt->end - jt->start;
         *str = (const char*)kiwi_imalloc("_cfg_type_json", n + SPACE_FOR_NULL);
-        mg_url_decode((const char*)s, n, (char*)*str, n + SPACE_FOR_NULL, 0);
+        web_url_decode((const char*)s, n, (char*)*str, n + SPACE_FOR_NULL, 0);
         return true;
     }
     else {

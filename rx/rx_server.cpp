@@ -37,7 +37,7 @@ Boston, MA  02110-1301, USA.
 #include "coroutines.h"
 #include "net.h"
 #include "data_pump.h"
-#include "mongoose.h"
+#include "web/transport.h"
 #include "wspr.h"
 
 #include "ext_int.h"
@@ -226,7 +226,7 @@ void rx_stream_tramp(void* param) {
 }
 
 // if this connection is new, spawn new receiver channel with sound/waterfall tasks
-conn_t* rx_server_websocket(websocket_mode_e mode, struct mg_connection* mc, u4_t ws_flags) {
+conn_t* rx_server_websocket(websocket_mode_e mode, struct web_connection* mc, u4_t ws_flags) {
     int i;
     conn_t* c;
     rx_stream_t* st;
@@ -251,7 +251,7 @@ conn_t* rx_server_websocket(websocket_mode_e mode, struct mg_connection* mc, u4_
         if (mode == WS_MODE_CLOSE) {
             // cprintf(c, "WS_MODE_CLOSE %s KICK KA=%02d/60 KC=%05d\n", rx_conn_type(c), c->keep_alive, c->keepalive_count);
             if (!c->internal_connection)
-                mg_websocket_write(mc, WEBSOCKET_OPCODE_CONNECTION_CLOSE, "", 0);
+                web_websocket_write(mc, WEBSOCKET_OPCODE_CONNECTION_CLOSE, "", 0);
             c->mc = NULL;
             c->kick = true;
             return NULL;
@@ -314,7 +314,8 @@ conn_t* rx_server_websocket(websocket_mode_e mode, struct mg_connection* mc, u4_
     // check_ip_blacklist() is always called (not just for proxied connections as done previously)
     // since the internal blacklist is now used by the 24hr auto ban mechanism.
     char ip_forwarded[NET_ADDRSTRLEN];
-    check_if_forwarded("CONN", mc, ip_forwarded);
+    if (!check_if_forwarded("CONN", mc, ip_forwarded))
+        return NULL;
     char* ip_unforwarded = ip_remote(mc);
 
     if (check_ip_blacklist(ip_forwarded) || check_ip_blacklist(ip_unforwarded)) return NULL;

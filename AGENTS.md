@@ -64,8 +64,8 @@ Treat ARM/Alpine behavior as authoritative.
   into the server binary.
 - `packaging/`: `packaging/build-apk.sh` and `packaging/mkapk.py` build the
   `web888-server` apk from a cross build, and `packaging/apkovl/etc/init.d/`
-  holds the three services the receiver's boot reads (`web888-install`, `sdrd`,
-  `gps-link`). They are apkovl content rather than package content for two
+  holds the four services the receiver's boot reads (`web888-install`, `sdrd`,
+  `gps-link`, `web888-nginx`). They are apkovl content rather than package content for two
   measured reasons; see "Receiver package, apkovl and boot install".
 - `unix_env/kiwi.config/`: configuration templates and sample data copied into
   the build output.
@@ -568,9 +568,10 @@ members as one tar stream and hashes the compressed bytes.
 `tests/test_package_format.py` and `tests/test_package_paths.js` pin both.
 
 The package owns only `/usr`: `websdr.bin`, `acarsdec`, `dumphfdl`,
-`gps-link-config.sh`, `libfdk-aac.so.2`, `libliquid.so`. **No `/etc` path is
-package content**, and the three services the boot reads
-(`packaging/apkovl/etc/init.d/{web888-install,sdrd,gps-link}`) reach the receiver
+`gps-link-config.sh`, `libfdk-aac.so.2`, `libliquid.so`, the static web root and
+the nginx template/renderer. **No `/etc` path is package content**, and the four
+services the boot reads
+(`packaging/apkovl/etc/init.d/{web888-install,sdrd,gps-link,web888-nginx}`) reach the receiver
 as the copy the image build puts in the apkovl plus the copy an update writes from
 the text CMakeLists.txt embeds into `build/web888_apkovl_services.cpp`. Two
 measurements, both reproduced on the bench:
@@ -614,7 +615,7 @@ package: without it apk exits 99 `UNTRUSTED signature`) and must not use
 `--no-network`, and once held the database lock for minutes on a receiver with
 stalled DNS).
 
-An update of an apk release therefore: download and verify, write the three
+An update of an apk release therefore: download and verify, write the four
 `/etc/init.d` scripts from the compiled-in text if any of them is out of date or
 any runlevel link is missing (`rc-update add`, `lbu add`, one `lbu commit -d`),
 and only then copy the package into `/media/mmcblk0p1/packages/` and delete the

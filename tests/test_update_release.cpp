@@ -336,7 +336,8 @@ static void test_apkovl_service_paths()
     REQUIRE(kiwi_apkovl_services[0].text != NULL);
     REQUIRE(kiwi_apkovl_services[1].text != NULL);
     REQUIRE(kiwi_apkovl_services[2].text != NULL);
-    REQUIRE(kiwi_apkovl_services[3].text == NULL);
+    REQUIRE(kiwi_apkovl_services[3].text != NULL);
+    REQUIRE(kiwi_apkovl_services[4].text == NULL);
 
     // The install service runs a runlevel ahead of the services that run the
     // programs it installs, so the programs are in place before they are started.
@@ -351,6 +352,10 @@ static void test_apkovl_service_paths()
     REQUIRE(std::string(kiwi_apkovl_services[2].path) == "etc/init.d/gps-link");
     REQUIRE(std::string(kiwi_apkovl_services[2].name) == "gps-link");
     REQUIRE(std::string(kiwi_apkovl_services[2].runlevel) == "default");
+
+    REQUIRE(std::string(kiwi_apkovl_services[3].path) == "etc/init.d/web888-nginx");
+    REQUIRE(std::string(kiwi_apkovl_services[3].name) == "web888-nginx");
+    REQUIRE(std::string(kiwi_apkovl_services[3].runlevel) == "default");
 
     // Every entry has to be a real script: an empty text is an update that writes
     // an empty /etc/init.d/sdrd onto a card.
@@ -374,6 +379,8 @@ static void test_apkovl_service_paths()
         "/tmp/root/etc/runlevels/default/sdrd");
     REQUIRE(apkovl_service_runlevel_link("/", kiwi_apkovl_services[2]) ==
         "/etc/runlevels/default/gps-link");
+    REQUIRE(apkovl_service_runlevel_link("/tmp/root", kiwi_apkovl_services[3]) ==
+        "/tmp/root/etc/runlevels/default/web888-nginx");
 
     std::vector<apk_step_t> steps = apkovl_service_enable_steps("/");
 

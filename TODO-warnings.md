@@ -229,12 +229,12 @@ already sees every `.c` file in the tree.
     loads, and any change to web assets has to be followed by the minified
     copies and `npm run test:native-browser`.
 
-14. **`web/web.cpp:729` treats loopback as non-local.** `rx_server_ajax()` now
-    counts a loopback client as local, like the receiver connections in
-    `rx/rx_server.cpp` and the ip blacklist do, but the `port_http_local` check
-    still requires an RFC 1918 address, so a browser or proxy on the receiver
-    itself cannot use the local-only admin port. Might be intentional; needs a
-    decision rather than a guess.
+14. **Local-only AJAX behind nginx - DONE.** `rx_server_ajax()` counts a
+    loopback client as local, like the receiver connections in
+    `rx/rx_server.cpp` and the ip blacklist do. Behind nginx it uses the
+    validated forwarded client address; the old separate `port_http_local`
+    listener and its SSL setting have been removed with the backend HTTP
+    server.
 
 15. **`ADMIN: unknown command` noise from the admin page.** Running the admin UI
     against the receiver logs a burst of `ADMIN: unknown command: ... <SET
@@ -503,7 +503,7 @@ Listed here because they are not pure warning fixes and are worth a review:
   now `(u1_t)` casts, and `data_len < 4` is rejected with rc=2 so the marker
   check cannot index before the start of the buffer.
 - `rx/rx_server_ajax.cpp`: for a body that is not multipart at all,
-  `mg_parse_multipart()` returns 0 and leaves `data`/`data_len`/`vname`/`fname`
+  `web_parse_multipart()` returns 0 and leaves `data`/`data_len`/`vname`/`fname`
   untouched. `/PIX` used `data[0]` (NULL or a stale pointer) and `/DX` used the
   buffer for the CSV/JSON handling; both printed the uninitialized `vname` and
   `fname`. Both endpoints now report rc=3 for that case, initialize
@@ -513,8 +513,8 @@ Listed here because they are not pure warning fixes and are worth a review:
   reports loopback separately, and this was the only caller that ignored the
   second result, so an upload from the receiver itself (or through a local
   proxy) was rejected with rc=5. It now matches `rx/rx_server.cpp` and
-  `net/ip_blacklist.cpp` and treats loopback as local. See item 14 for the
-  remaining `port_http_local` case.
+  `net/ip_blacklist.cpp` and treats loopback as local. The proxied form is
+  covered by item 14.
 - `CMakeLists.txt` no longer defines `__UINT64_FMTx__` for GCC only. It is a
   clang predefined macro (`lx` on x86-64, `llx` on ARM32) for clang's own
   `uint64_t`, not the project `u64_t`, so the two `%" __UINT64_FMTx__` prints

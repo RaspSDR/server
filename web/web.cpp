@@ -26,7 +26,7 @@ Boston, MA  02110-1301, USA.
 #include "web.h"
 #include "net.h"
 #include "coroutines.h"
-#include "mongoose.h"
+#include "web/transport.h"
 #include "nbuf.h"
 #include "cfg.h"
 #include "str.h"
@@ -45,6 +45,7 @@ Boston, MA  02110-1301, USA.
 #include <stdlib.h>
 #include <limits.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <sys/stat.h>
 
 #include <zlib.h>
@@ -89,6 +90,62 @@ static const char* edata_lookup(embedded_files_t files[], const char* name, size
 }
 
 int web_caching_debug;
+
+#ifndef WEB_ROOT_DIR
+#define WEB_ROOT_DIR BUILD_DIR "/htdoc"
+#endif
+#ifndef RENDERED_WEBROOT
+#define RENDERED_WEBROOT DIR_DATA "/webroot"
+#endif
+
+static bool html_uri(const char* uri) {
+    if (uri == NULL || uri[0] == '/' || strncmp(uri, "htdoc/", 6) == 0 || strstr(uri, "..") != NULL)
+        return false;
+    const char* suffix = strrchr(uri, '.');
+    return suffix != NULL && strcmp(suffix, ".html") == 0;
+}
+
+static char* read_file_alloc(const char* path, size_t* size, time_t* mtime) {
+    struct stat st;
+    if (stat(path, &st) < 0 || !S_ISREG(st.st_mode))
+        return NULL;
+
+    char* data = (char*)kiwi_imalloc("web_file", (size_t)st.st_size + 1);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        kiwi_ifree(data, "web_file");
+        return NULL;
+    }
+
+    size_t off = 0;
+    while (off < (size_t)st.st_size) {
+        ssize_t n = read(fd, data + off, (size_t)st.st_size - off);
+        if (n <= 0) {
+            close(fd);
+            kiwi_ifree(data, "web_file");
+            return NULL;
+        }
+        off += n;
+    }
+    close(fd);
+    data[off] = '\0';
+    *size = off;
+    if (mtime != NULL)
+        *mtime = st.st_mtime;
+    return data;
+}
+
+static char* rendered_html_data(const char* uri, size_t* size, time_t* mtime) {
+    if (!html_uri(uri))
+        return NULL;
+
+    char* path = NULL;
+    if (asprintf(&path, "%s/%s", RENDERED_WEBROOT, uri) < 0)
+        return NULL;
+    char* data = read_file_alloc(path, size, mtime);
+    kiwi_asfree(path);
+    return data;
+}
 
 static const char* edata(const char* uri, bool cache_check, size_t* size, time_t* mtime, bool* is_file) {
     const char* data = NULL;
@@ -286,9 +343,19 @@ static bool cached_is_min;
 static bool cached_is_gzip;
 static bool cached_is_file;
 
+static void invalidate_web_cache() {
+    if (cached_o_uri != NULL)
+        kiwi_asfree(cached_o_uri);
+    cached_o_uri = NULL;
+    cached_edata_data = NULL;
+}
+
 static const char* edata_with_file_ext(char** o_uri, bool free_o_uri, bool* free_uri, const char* prefix_list[],
-                                       bool cache_check, size_t* size, time_t* mtime, bool* is_min, bool* is_gzip, bool* is_file) {
+                                       bool cache_check, size_t* size, time_t* mtime, bool* is_min, bool* is_gzip, bool* is_file,
+                                       bool* free_data, bool* rendered_html) {
     const char* edata_data = NULL;
+    *free_data = FALSE;
+    *rendered_html = FALSE;
     // the ".html" is here so a URL of "mykiwi:8073/admin" will match admin.html file
     const char* no_zip_suffix[] = { "", ".html" };
     char *uri, *uri2;
@@ -364,8 +431,21 @@ static const char* edata_with_file_ext(char** o_uri, bool free_o_uri, bool* free
                 }
                 uri = uri2;
                 *free_uri = TRUE;
-                edata_data = edata(uri, cache_check, size, mtime, is_file);
-                if (edata_data) {
+                char* rendered = rendered_html_data(uri, size, mtime);
+                if (rendered != NULL) {
+                    edata_data = rendered;
+                    *free_data = TRUE;
+                    *rendered_html = TRUE;
+                    *is_file = TRUE;
+                    *is_min = FALSE;
+                    *is_gzip = FALSE;
+                }
+                else {
+                    edata_data = edata(uri, cache_check, size, mtime, is_file);
+                    *free_data = FALSE;
+                    *rendered_html = FALSE;
+                }
+                if (edata_data && !*rendered_html) {
                     *is_min = (cm ? true : false);
                     *is_gzip = (kiwi_str_ends_with(uri, ".gz") != NULL);
                 }
@@ -379,7 +459,13 @@ static const char* edata_with_file_ext(char** o_uri, bool free_o_uri, bool* free
                    edata_data, uri, cache_check ? "CACHE_CHECK" : "REQUEST", *is_min ? "MIN " : "", *is_gzip ? "GZIP" : "");
     if (*is_gzip) uri[strlen(uri) - 3] = '\0'; // remove ".gz" suffix
 
-    if (cache_check) {
+    if (*free_data) {
+        if (cached_o_uri != NULL) kiwi_asfree(cached_o_uri);
+        cached_o_uri = NULL;
+        cached_edata_data = NULL;
+    }
+
+    if (cache_check && !*free_data) {
         if (MTR && cached_o_uri) real_printf("-> edata_with_file_ext() cached_o_uri FREE %p %d<%s>\n", cached_o_uri, strlen(cached_o_uri), cached_o_uri);
         kiwi_asfree(cached_o_uri);
         cached_o_uri = strdup(*o_uri);
@@ -420,9 +506,70 @@ void iparams_add(const char* id, char* encoded) {
     asprintf(&ip->encoded, "%s", encoded);
     int n = strlen(encoded);
     ip->decoded = (char*)kiwi_imalloc("iparams_add", n + SPACE_FOR_NULL);
-    mg_url_decode(ip->encoded, n, ip->decoded, n + SPACE_FOR_NULL, 0);
+    web_url_decode(ip->encoded, n, ip->decoded, n + SPACE_FOR_NULL, 0);
     // printf("iparams_add: %d %s DEC:%d<%s> ENC:%d<%s>\n", n_iparams, ip->id, strlen(ip->decoded), ip->decoded, n, ip->encoded);
     n_iparams++;
+}
+
+static char* html_substitute(const char* data, size_t data_size, size_t* out_size, bool* dirty) {
+    size_t capacity = data_size;
+    char* output = (char*)kiwi_imalloc("html_data", capacity + 1);
+    size_t out = 0;
+    const char* cp = data;
+    const char* end = data + data_size;
+    *dirty = false;
+
+    while (cp < end) {
+        if ((size_t)(end - cp) >= 3 && cp[0] == '%' && cp[1] == '[') {
+            const char* start = cp;
+            const char* id = cp + 2;
+            const char* close = (const char*)memchr(id, ']', end - id);
+            if (close == NULL) {
+                size_t rest = end - start;
+                memcpy(output + out, start, rest);
+                out += rest;
+                break;
+            }
+
+            size_t id_size = close - id;
+            cp = close + 1;
+            bool found = false;
+            for (int i = 0; i < n_iparams; i++) {
+                if (strlen(iparams[i].id) == id_size && strncmp(iparams[i].id, id, id_size) == 0) {
+                    size_t n = strlen(iparams[i].decoded);
+                    output = (char*)kiwi_irealloc("html_data", output, capacity + n + 1);
+                    memcpy(output + out, iparams[i].decoded, n);
+                    out += n;
+                    capacity += n;
+                    *dirty = true;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                size_t n = close - start + 1;
+                memcpy(output + out, start, n);
+                out += n;
+            }
+        }
+        else {
+            output[out++] = *cp++;
+        }
+    }
+
+    *out_size = out;
+    output[out] = '\0';
+    return output;
+}
+
+static bool html_has_params(const char* data, size_t data_size)
+{
+    for (size_t offset = 0; offset + 2 < data_size; offset++) {
+        if (data[offset] == '%' && data[offset + 1] == '[' &&
+            memchr(data + offset + 2, ']', data_size - offset - 2) != NULL)
+            return true;
+    }
+    return false;
 }
 
 bool index_params_cb(cfg_t* cfg, void* param1, void* param2, jsmntok_t* jt, int seq, int hit, int lvl, int rem, void** rval) {
@@ -437,7 +584,7 @@ bool index_params_cb(cfg_t* cfg, void* param1, void* param2, jsmntok_t* jt, int 
     int n = jt->end - jt->start;
     if (JSMN_IS_ID(jt)) {
         id_last = (char*)kiwi_imalloc("index_params_cb", n + SPACE_FOR_NULL);
-        mg_url_decode(s, n, id_last, n + SPACE_FOR_NULL, 0);
+        web_url_decode(s, n, id_last, n + SPACE_FOR_NULL, 0);
         // printf("index_params_cb: %d %d/%d/%d/%d ID %d <%s>\n", n_iparams, seq, hit, lvl, rem, n, id_last);
     }
     else {
@@ -450,6 +597,108 @@ bool index_params_cb(cfg_t* cfg, void* param1, void* param2, jsmntok_t* jt, int 
     }
 
     return false;
+}
+
+static bool make_dir_tree(const char* path) {
+    char* copy = strdup(path);
+    for (char* p = copy + 1; *p != '\0'; p++) {
+        if (*p != '/')
+            continue;
+        *p = '\0';
+        if (mkdir(copy, 0755) < 0 && errno != EEXIST) {
+            kiwi_asfree(copy);
+            return false;
+        }
+        *p = '/';
+    }
+    bool ok = mkdir(copy, 0755) == 0 || errno == EEXIST;
+    kiwi_asfree(copy);
+    return ok;
+}
+
+static bool write_file_atomic(const char* path, const char* data, size_t size) {
+    char* tmp = NULL;
+    if (asprintf(&tmp, "%s.tmp.XXXXXX", path) < 0)
+        return false;
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+        kiwi_asfree(tmp);
+        return false;
+    }
+
+    bool ok = fchmod(fd, 0644) == 0;
+    size_t off = 0;
+    while (ok && off < size) {
+        ssize_t n = write(fd, data + off, size - off);
+        if (n <= 0)
+            ok = false;
+        else
+            off += n;
+    }
+    if (ok && fsync(fd) != 0)
+        ok = false;
+    if (close(fd) != 0)
+        ok = false;
+    if (ok && rename(tmp, path) == 0) {
+        kiwi_asfree(tmp);
+        return true;
+    }
+
+    unlink(tmp);
+    kiwi_asfree(tmp);
+    return false;
+}
+
+static bool render_html_file(const char* relative) {
+    char* source_path = NULL;
+    if (asprintf(&source_path, "%s/%s", WEB_ROOT_DIR, relative) < 0)
+        return false;
+    size_t source_size = 0;
+    char* source = read_file_alloc(source_path, &source_size, NULL);
+    kiwi_asfree(source_path);
+
+    if (source == NULL) {
+        if (asprintf(&source_path, "%s/htdoc/%s", BUILD_DIR, relative) < 0)
+            return false;
+        source = read_file_alloc(source_path, &source_size, NULL);
+        kiwi_asfree(source_path);
+    }
+    if (source == NULL)
+        return false;
+
+    size_t rendered_size = 0;
+    bool dirty = false;
+    char* rendered = html_substitute(source, source_size, &rendered_size, &dirty);
+    kiwi_ifree(source, "web_file");
+
+    char* destination = NULL;
+    if (asprintf(&destination, "%s/%s", RENDERED_WEBROOT, relative) < 0) {
+        kiwi_ifree(rendered, "html_data");
+        return false;
+    }
+    char* directory = strdup(destination);
+    char* slash = strrchr(directory, '/');
+    bool ok = slash != NULL;
+    if (ok) {
+        *slash = '\0';
+        ok = make_dir_tree(directory);
+    }
+    kiwi_asfree(directory);
+    if (ok)
+        ok = write_file_atomic(destination, rendered, rendered_size);
+    kiwi_asfree(destination);
+    kiwi_ifree(rendered, "html_data");
+    if (!ok)
+        lprintf("web: could not render %s\n", relative);
+    return ok;
+}
+
+static void render_html_files() {
+    for (embedded_files_t* file = edata_embed; file->name != NULL; file++) {
+        const char* suffix = strrchr(file->name, '.');
+        if (suffix != NULL && strcmp(suffix, ".html") == 0)
+            render_html_file(file->name);
+    }
 }
 
 void reload_index_params() {
@@ -514,6 +763,23 @@ void reload_index_params() {
     iparams_add("EXT_LIST_JS", kstr_sp(sb));
     // real_printf("%s\n", kstr_sp(sb));
     kstr_free(sb);
+
+    sb = kstr_asprintf(NULL, "<script type=\"text/javascript\">\n"
+                             "/* must be before inclusion of any .js files below */\n"
+                             "var kiwi_check_js_version = [];\n");
+    for (embedded_files_t* ef = edata_embed; ef->name != NULL; ef++) {
+        const char* suffix = strrchr(ef->name, '.');
+        if (suffix != NULL && strcmp(suffix, ".js") == 0) {
+            sb = kstr_asprintf(sb, "kiwi_check_js_version.push({ VERSION_MAJ:%d, VERSION_MIN:%d, file:'%s' });\n",
+                               version_maj, version_min, ef->name);
+        }
+    }
+    sb = kstr_asprintf(sb, "</script>\n");
+    iparams_add("JS_VERSION", kstr_sp(sb));
+    kstr_free(sb);
+
+    render_html_files();
+    invalidate_web_cache();
 }
 
 static char cached_ip[NET_ADDRSTRLEN];
@@ -524,7 +790,7 @@ static void web_has_served(int from, char* ip_unforwarded, char* ip_forwarded, c
     conn_t* c;
     int ch;
     rx_chan_t* rx;
-    const char* from_s = (from == MG_REQUEST) ? "SENT" : "CACHED";
+    const char* from_s = (from == WEB_REQUEST) ? "SENT" : "CACHED";
     bool found = false;
     bool loopback_unforwarded = (strcmp(ip_unforwarded, "127.0.0.1") == 0);
     bool loopback_forwarded = (strcmp(ip_forwarded, "127.0.0.1") == 0);
@@ -543,7 +809,7 @@ static void web_has_served(int from, char* ip_unforwarded, char* ip_forwarded, c
         if (c->isLocal || c->internal_connection || c->ext_api_determined ||
             (c->type != STREAM_SOUND && c->type != STREAM_WATERFALL)) continue;
         if (strcmp(ip_s, c->remote_ip) == 0) {
-            // if (from == MG_REQUEST)
+            // if (from == WEB_REQUEST)
             c->served++;
             web_printf_served("SERVED: %6s RX%d #%d %s %s\n", from_s, ch, c->served, ip_s, fn_s);
             found = true;
@@ -553,7 +819,7 @@ static void web_has_served(int from, char* ip_unforwarded, char* ip_forwarded, c
     if (!found) {
         lock_holder holder(cache_lock);
         if (strcmp(cached_ip, ip_s) == 0) {
-            // if (from == MG_REQUEST)
+            // if (from == WEB_REQUEST)
             cached_served++;
             web_printf_served("SERVED: %6s LAST cached #%d %s %s\n", from_s, cached_served, ip_s, fn_s);
         }
@@ -715,28 +981,54 @@ static bool web_response_is_compressible(const char* mime_type, const char* suff
            strcmp(mime_type, "image/svg+xml") == 0;
 }
 
-int web_request(struct mg_connection* mc, enum mg_event evt) {
+int web_request(struct web_connection* mc, enum web_event evt) {
     int i, n;
     size_t edata_size = 0;
     const char* edata_data;
-    bool isPort80 = (net.port != 80 && mc->local_port == 80);
+    bool free_edata_data = false;
+    bool rendered_html = false;
     char* ip_unforwarded = ip_remote(mc);
     char ctimebuf[CTIME_R_BUFSIZE];
 
-    // if (web_caching_debug == 0) web_caching_debug = bg? 3:1;
-
-    // access to the local HTTP port should only come from local ip addresses
-    if (mc->local_port == net.port_http_local && !isLocal_ip(ip_unforwarded)) {
-        if (evt == MG_REQUEST) {
-            lprintf("webserver: HTTP but not local ip evt=%d %s:%d <%s>\n", evt, ip_unforwarded, mc->local_port, mc->uri);
-            mg_send_status(mc, 403); // 403 = "forbidden"
-            mg_send_data(mc, NULL, 0);
-            return MG_TRUE;
+    char ip_forwarded[NET_ADDRSTRLEN];
+    bool forwarded_ok = check_if_forwarded("WEB", mc, ip_forwarded);
+    if (!forwarded_ok) {
+        if (mc->is_websocket) {
+            web_websocket_write(mc, WEBSOCKET_OPCODE_CONNECTION_CLOSE, "", 0);
+            return WEB_TRUE;
         }
-        else
-            return MG_FALSE;
+        if (evt != WEB_REQUEST && evt != WEB_WS_HANDSHAKE)
+            return WEB_FALSE;
+        web_send_status(mc, 403);
+        web_send_data(mc, NULL, 0);
+        return WEB_TRUE;
     }
 
+    bool bl_ufw = check_ip_blacklist(ip_unforwarded);
+    bool bl_fwd = check_ip_blacklist(ip_forwarded);
+#ifdef IP_BL_TEST
+    bool bl_test = (mc->query_string && strstr(mc->query_string, "bl_test_jks") != NULL) ? check_ip_blacklist((char*)"199.247.0.22") : false;
+#else
+#define bl_test false
+#endif
+    if (bl_ufw || bl_fwd || bl_test) {
+        if (mc->is_websocket) {
+            web_websocket_write(mc, WEBSOCKET_OPCODE_CONNECTION_CLOSE, "", 0);
+            return WEB_TRUE;
+        }
+        if (evt != WEB_REQUEST && evt != WEB_WS_HANDSHAKE)
+            return WEB_FALSE;
+        lprintf("WEB: IP BLACKLISTED: %d|%d %s|%s url=<%s> qs=<%s>\n",
+                bl_ufw, bl_fwd, ip_unforwarded, ip_forwarded, mc->uri, mc->query_string);
+        web_send_status(mc, 403);
+        web_send_data(mc, NULL, 0);
+        return WEB_TRUE;
+    }
+
+    if (evt == WEB_WS_HANDSHAKE)
+        return WEB_TRUE;
+
+    // if (web_caching_debug == 0) web_caching_debug = bg? 3:1;
 
     ////////////////////////////////
     // web socket
@@ -746,13 +1038,11 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
         // This handler is called for each incoming websocket frame, one or more
         // times for connection lifetime.
 
-        if (isPort80) return MG_FALSE;
-
         if ((mc->wsbits & 0x0F) == WEBSOCKET_OPCODE_CONNECTION_CLOSE) { // close request from client
             // respond with a close request to the client
             // after this close request, the connection is scheduled to be closed
-            mg_websocket_write(mc, WEBSOCKET_OPCODE_CONNECTION_CLOSE, mc->content, mc->content_len);
-            return MG_TRUE;
+            web_websocket_write(mc, WEBSOCKET_OPCODE_CONNECTION_CLOSE, mc->content, mc->content_len);
+            return WEB_TRUE;
         }
 
         char* s = mc->content;
@@ -760,25 +1050,25 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
         // printf("WEBSOCKET: len %d uri <%s>\n", sl, mc->uri);
         if (sl == 0) {
             // printf("----KA %d\n", mc->remote_port);
-            return MG_TRUE; // keepalive?
+            return WEB_TRUE; // keepalive?
         }
 
         conn_t* c = rx_server_websocket(WS_MODE_ALLOC, mc);
         if (c == NULL) {
             s[sl] = 0;
             // if (!down) lprintf("rx_server_websocket(alloc): msg was %d <%s>\n", sl, s);
-            return MG_FALSE;
+            return WEB_FALSE;
         }
-        if (c->stop_data) return MG_FALSE;
+        if (c->stop_data) return WEB_FALSE;
 
         nbuf_allocq(&c->c2s, s, sl);
 
         if (mc->content_len == 4 && !memcmp(mc->content, "exit", 4)) {
             // printf("----EXIT %d\n", mc->remote_port);
-            return MG_FALSE;
+            return WEB_FALSE;
         }
 
-        return MG_TRUE;
+        return WEB_TRUE;
     }
 
 
@@ -786,34 +1076,15 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
     // not web socket
     ////////////////////////////////
 
-    // iptables will stop regular connection attempts from a blacklisted ip.
-    // But when proxied we need to check the forwarded ip address.
-    // Note that this code always sets ip_forwarded[] as a side-effect for later use (the real client ip).
-    char ip_forwarded[NET_ADDRSTRLEN];
-    check_if_forwarded("WEB", mc, ip_forwarded);
-    // printf("WEB mc=%p mc->remote_ip=%s ip_unforwarded=%s ip_forwarded=%s %s\n", mc, mc->remote_ip, ip_unforwarded, ip_forwarded, mc->uri);
-    bool bl_ufw = check_ip_blacklist(ip_unforwarded);
-    bool bl_fwd = check_ip_blacklist(ip_forwarded);
-
-//#define IP_BL_TEST
-#ifdef IP_BL_TEST
-    bool bl_test = (mc->query_string && strstr(mc->query_string, "bl_test_jks") != NULL) ? check_ip_blacklist((char*)"199.247.0.22") : false;
-#else
-#define bl_test false
-#endif
-    if (bl_ufw || bl_fwd || bl_test) {
-        lprintf("WEB: IP BLACKLISTED: %d|%d %s|%s url=<%s> qs=<%s>\n",
-                bl_ufw, bl_fwd, ip_unforwarded, ip_forwarded, mc->uri, mc->query_string);
-        mg_send_status(mc, 403); // 403 = "forbidden"
-        mg_send_data(mc, NULL, 0);
-        return MG_TRUE;
+    if (strcmp(mc->uri, "/_web888_auth") == 0) {
+        if (evt == WEB_REQUEST) {
+            bool get_or_head = mc->request_method != NULL &&
+                               (strcmp(mc->request_method, "GET") == 0 || strcmp(mc->request_method, "HEAD") == 0);
+            web_send_status(mc, get_or_head ? 204 : 405);
+            web_send_data(mc, NULL, 0);
+        }
+        return WEB_TRUE;
     }
-
-#ifdef IP_BL_TEST
-    if (mc->query_string && strstr(mc->query_string, "IP_BL_TEST") != NULL) {
-        ip_blacklist_get(TO_VOID_PARAM(BL_DOWNLOAD_DIFF_RESTART));
-    }
-#endif
 
 //#define WEB_PRINTF_ON_URL
 #ifdef WEB_PRINTF_ON_URL
@@ -831,14 +1102,14 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
 #endif
 #endif
 
-    if (evt == MG_CACHE_RESULT) {
-        web_has_served(MG_CACHE_RESULT, ip_unforwarded, ip_forwarded, mc->uri);
-        if (web_caching_debug == 0) return MG_TRUE;
+    if (evt == WEB_CACHE_RESULT) {
+        web_has_served(WEB_CACHE_RESULT, ip_unforwarded, ip_forwarded, mc->uri);
+        if (web_caching_debug == 0) return WEB_TRUE;
 
         if (mc->cache_info.cached)
             web_printf_cached("%-16s %6s %11s %4s %3s %4s %5s %s\n", "webserver", "-", mc->cache_info.cached ? "304-CACHED" : "NO_CACHE", "", "", "", "", mc->uri);
 
-        web_printf_all("%-16s %s:%05d %s (etag_match=%c not_mod_since=%c) mtime=[%s]", "MG_CACHE_RESULT",
+        web_printf_all("%-16s %s:%05d %s (etag_match=%c not_mod_since=%c) mtime=[%s]", "WEB_CACHE_RESULT",
                        ip_forwarded, mc->remote_port,
                        mc->cache_info.cached ? "### CLIENT_CACHED ###" : "NOT_CACHED", mc->cache_info.etag_match ? 'T' : 'F', mc->cache_info.not_mod_since ? 'T' : 'F',
                        var_ctime_r(&mc->cache_info.st.st_mtime, ctimebuf));
@@ -858,31 +1129,20 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
         }
 
         web_printf_all(" client=[%s]\n", var_ctime_r(&mc->cache_info.client_mtime, ctimebuf));
-        return MG_TRUE;
+        return WEB_TRUE;
     }
 
 
-    // evt == MG_CACHE_INFO or MG_REQUEST
+    // evt == WEB_CACHE_INFO or WEB_REQUEST
 
     char* o_uri = (char*)mc->uri; // o_uri = original uri
     char* uri;
     bool free_uri = FALSE, has_prefix = FALSE, is_extension = FALSE;
     time_t mtime = 0;
 
-    if (evt == MG_CACHE_INFO) web_printf_all("----\n");
+    if (evt == WEB_CACHE_INFO) web_printf_all("----\n");
     web_printf_all("%-16s %s %s\n", "URL", o_uri, mc->query_string);
-    evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", evprintf("URL <%s> <%s> %s", o_uri, mc->query_string, (evt == MG_CACHE_INFO) ? "MG_CACHE_INFO" : "MG_REQUEST"));
-
-    // Only ACME requests can be on port 80 (if port 80 not configured as main Kiwi port).
-    // Only port 80 can be used for ACME requests.
-    bool acme = (strncmp(o_uri, "/.well-known/", 13) == 0);
-    if ((isPort80 || acme) && evt == MG_CACHE_INFO) return MG_FALSE;
-    if ((isPort80 && !acme) || (acme && !isPort80)) {
-        lprintf("webserver: bad ACME request evt=%d %s:%d <%s>\n", evt, ip_forwarded, mc->local_port, o_uri);
-        mg_send_status(mc, 403); // 403 = "forbidden"
-        mg_send_data(mc, NULL, 0);
-        return MG_TRUE;
-    }
+    evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", evprintf("URL <%s> <%s> %s", o_uri, mc->query_string, (evt == WEB_CACHE_INFO) ? "WEB_CACHE_INFO" : "WEB_REQUEST"));
 
     while (*o_uri == '/') o_uri++;
     // bool isIndex = false;
@@ -895,7 +1155,7 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
         bool camp = (mc->query_string && (kiwi_str_begins_with((char*)mc->query_string, "camp") || strstr(mc->query_string, "&camp")));
         int chan_count = rx_count_server_conns(INCLUDE_INTERNAL, EXCEPT_PREEMPTABLE);
         bool all_chans_full = (chan_count == rx_chans);
-        // printf("WEB: index.html %s chans=%d/%d camp=%d\n", (evt == MG_CACHE_INFO)? "MG_CACHE_INFO" : "MG_REQUEST", chan_count, rx_chans, camp);
+        // printf("WEB: index.html %s chans=%d/%d camp=%d\n", (evt == WEB_CACHE_INFO)? "WEB_CACHE_INFO" : "WEB_REQUEST", chan_count, rx_chans, camp);
         if ((!camp && all_chans_full) || down) {
             char* url_redirect = (char*)admcfg_string("url_redirect", NULL, CFG_REQUIRED);
             if (url_redirect != NULL && *url_redirect != '\0') {
@@ -905,20 +1165,20 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
                 kstr_t* args = mc->query_string ? kstr_cat(sep, mc->query_string) : NULL;
                 kstr_t* redirect = kstr_cat(url_redirect, args);
                 printf("REDIRECT: %s\n", kstr_sp(redirect));
-                mg_send_status(mc, 307);
-                mg_send_header(mc, "Location", kstr_sp(redirect));
-                mg_send_data(mc, NULL, 0);
+                web_send_status(mc, 307);
+                web_send_header(mc, "Location", kstr_sp(redirect));
+                web_send_data(mc, NULL, 0);
                 evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", "307 redirect");
                 kstr_free(redirect);
                 admcfg_string_free(url_redirect);
-                return MG_TRUE;
+                return WEB_TRUE;
             }
             admcfg_string_free(url_redirect);
         }
     }
 
     // SECURITY: prevent escape out of local directory
-    mg_remove_double_dots_and_double_slashes((char*)mc->uri);
+    web_remove_double_dots_and_double_slashes((char*)mc->uri);
 
     char* suffix = strrchr(o_uri, '.');
 
@@ -930,10 +1190,10 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
         if (last >= 0 && suffix[last] == '/')
             suffix[last] = '\0';
         if (strcmp(suffix, ".json") == 0 || strcmp(suffix, ".ini") == 0 || strcmp(suffix, ".conf") == 0) {
-            if (evt == MG_REQUEST)
+            if (evt == WEB_REQUEST)
                 lprintf("webserver: attempt to fetch config file: %s query=<%s> from %s\n", o_uri, mc->query_string, ip_forwarded);
             evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", "BAD fetch config file");
-            return MG_FALSE;
+            return WEB_FALSE;
         }
     }
 
@@ -973,23 +1233,15 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
         free_uri = TRUE;
         has_prefix = TRUE;
     }
-    else
-        // handle HTTP-01 authenticator challenges for ACME clients like certbot
-        if (strncmp(o_uri, ".well-known/", 12) == 0) {
-            asprintf(&uri, "%s/%s", DIR_CFG, o_uri);
-            if (MTR) real_printf("-> ACME <%s>\n", uri);
-            free_uri = TRUE;
-            has_prefix = TRUE;
-        }
-        else {
-            asprintf(&uri, "openwebrx/%s", o_uri);
-            if (MTR) real_printf("-> uri-4 ASPR %p %d<%s>\n", uri, strlen(uri), uri);
-            free_uri = TRUE;
-        }
+    else {
+        asprintf(&uri, "openwebrx/%s", o_uri);
+        if (MTR) real_printf("-> uri-4 ASPR %p %d<%s>\n", uri, strlen(uri), uri);
+        free_uri = TRUE;
+    }
         // printf("---- HTTP: uri %s (orig %s)\n", uri, o_uri);
 
 #if 0
-    if (cache.valid && evt == MG_REQUEST && strcmp(uri, cache.uri) == 0) {
+    if (cache.valid && evt == WEB_REQUEST && strcmp(uri, cache.uri) == 0) {
         edata_data = cache.edata_data;
         edata_size = cache.edata_size;
         if (cache.free_uri) kiwi_ifree(cache.uri, "cache.uri");
@@ -999,7 +1251,8 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
 
     // try as file from in-memory embedded data or local filesystem
     bool is_min = false, is_gzip = false, is_file = false;
-    edata_data = edata_with_file_ext(&uri, free_uri, &free_uri, NULL, evt == MG_CACHE_INFO, &edata_size, &mtime, &is_min, &is_gzip, &is_file);
+    edata_data = edata_with_file_ext(&uri, free_uri, &free_uri, NULL, evt == WEB_CACHE_INFO, &edata_size, &mtime, &is_min, &is_gzip, &is_file,
+                                     &free_edata_data, &rendered_html);
 
     // try looking in "kiwi" subdir as a default if no prefix was used (or only ui subdir as prefix)
     if (!edata_data && !has_prefix) {
@@ -1009,7 +1262,8 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
         }
         uri = o_uri;
         const char* prefix_kiwi[] = { "kiwi/", "", NULL };
-        edata_data = edata_with_file_ext(&uri, FALSE, &free_uri, prefix_kiwi, evt == MG_CACHE_INFO, &edata_size, &mtime, &is_min, &is_gzip, &is_file);
+        edata_data = edata_with_file_ext(&uri, FALSE, &free_uri, prefix_kiwi, evt == WEB_CACHE_INFO, &edata_size, &mtime, &is_min, &is_gzip, &is_file,
+                                         &free_edata_data, &rendered_html);
     }
 
     // Process query string parameters even if file is cached.
@@ -1062,12 +1316,13 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
         }
         uri = o_uri;
         const char* prefix_ext[] = { "/root/", NULL };
-        edata_data = edata_with_file_ext(&uri, FALSE, &free_uri, prefix_ext, evt == MG_CACHE_INFO, &edata_size, &mtime, &is_min, &is_gzip, &is_file);
+        edata_data = edata_with_file_ext(&uri, FALSE, &free_uri, prefix_ext, evt == WEB_CACHE_INFO, &edata_size, &mtime, &is_min, &is_gzip, &is_file,
+                                         &free_edata_data, &rendered_html);
     }
 
 #if 0
     // if we found the file, and this is the cache info phase, cache the result so a subsequent request lookup is faster
-    if (evt == MG_CACHE_INFO && edata_data) {
+    if (evt == WEB_CACHE_INFO && edata_data) {
         kiwi_ifree(cache.o_uri, "cache.o_uri");
         cache.o_uri = strdup(o_uri);
         cache.edata_data = edata_data;
@@ -1081,14 +1336,14 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
     bool isAJAX = false, free_ajax_data = false;
     if (!edata_data) {
 
-        // don't try AJAX during the MG_CACHE_INFO pass
-        if (evt == MG_CACHE_INFO) {
+        // don't try AJAX during the WEB_CACHE_INFO pass
+        if (evt == WEB_CACHE_INFO) {
             if (free_uri) {
-                if (MTR) real_printf("-> uri-MG_CACHE_INFO FREE %p %d<%s>\n", uri, strlen(uri), uri);
+                if (MTR) real_printf("-> uri-WEB_CACHE_INFO FREE %p %d<%s>\n", uri, strlen(uri), uri);
                 kiwi_asfree(uri);
             }
-            evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", "skip AJAX MG_CACHE_INFO");
-            return MG_FALSE;
+            evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", "skip AJAX WEB_CACHE_INFO");
+            return WEB_FALSE;
         }
         // printf("rx_server_ajax: %s\n", mc->uri);
         ajax_data = rx_server_ajax(mc, ip_forwarded); // mc->uri is o_uri without "openwebrx" prefix
@@ -1101,7 +1356,7 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
                     kiwi_asfree(uri);
                 }
                 evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", "NO-REPLY");
-                return MG_FALSE;
+                return WEB_FALSE;
             }
 
             edata_data = ajax_data;
@@ -1120,109 +1375,15 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
             kiwi_asfree(uri);
         }
         evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", "GIVE UP");
-        return MG_FALSE;
+        return WEB_FALSE;
     }
 
-    // for *.html and *.css process %[substitution]
-    char* html_data;
-    bool free_html_data = false;
-    suffix = strrchr(uri, '.'); // NB: can't use previous suffix -- uri may have changed recently in some cases
+    suffix = strrchr(uri, '.');
 
-    bool dirty = false; // must never return a 304 if a %[] substitution was made!
-    if (!isAJAX && suffix && (strcmp(suffix, ".html") == 0)) {
-        // Two different lengths: ssize is the length of the generated asset being
-        // scanned and never changes; nsize is the capacity of the copy being built
-        // and grows with each %[substitution]. Both are counted in int below.
-        int ssize = (int) edata_size;
-        int nsize = ssize;
-        html_data = (char*)kiwi_imalloc("html_data", nsize);
-        free_html_data = true;
-        char *cp = (char*)edata_data, *np = html_data, *pp;
-        int cl, sl, pl, nl;
-
-        // printf("checking for \"%%[\": %s %d\n", uri, nsize);
-
-        for (cl = nl = 0; cl < ssize;) {
-            // cl is the source index, so this also keeps the peek at the '[' in bounds
-            if (cl + 2 < ssize && *cp == '%' && *(cp + 1) == '[') {
-                char *start = cp;                 // at the '%'
-                int c0 = cl;                      // its index in the asset
-                cp += 2;
-                cl += 2;
-                pp = cp;
-                pl = 0;
-                while (cl < ssize && *cp != ']') {
-                    cp++;
-                    cl++;
-                    pl++;
-                }
-
-                // a "%[" with no closing "]" in the rest of the asset is literal text:
-                // the id lookup would be meaningless and the write below could go past
-                // the end of html_data, so copy what is left and stop scanning
-                if (cl == ssize) {
-                    int rest = ssize - c0;
-                    memcpy(np, start, rest);
-                    np += rest;
-                    nl += rest;
-                    break;
-                }
-
-                cp++;
-                cl++;
-
-                for (i = 0; i < n_iparams; i++) {
-                    iparams_t* ip = &iparams[i];
-                    if (strncmp(pp, ip->id, pl) == 0) {
-                        sl = strlen(ip->decoded);
-
-                        // expand buffer
-                        html_data = (char*)kiwi_irealloc("html_data", html_data, nsize + sl);
-                        np = html_data + nl; // in case buffer moved
-                        nsize += sl;
-                        // printf("%d %%[%s] %d <%s> %s\n", nsize, ip->id, sl, ip->decoded, uri);
-                        strcpy(np, ip->decoded);
-                        np += sl;
-                        nl += sl;
-                        dirty = true;
-                        break;
-                    }
-                }
-
-                if (i == n_iparams) {
-                    // not found, put back original
-                    strcpy(np, "%[");
-                    np += 2;
-                    strncpy(np, pp, pl);
-                    np += pl;
-                    *np++ = ']';
-                    nl += pl + 3;
-                }
-            }
-            else {
-                *np++ = *cp++;
-                nl++;
-                cl++;
-            }
-
-            assert(nl <= nsize);
-        }
-
-        assert((np - html_data) == nl);
-        edata_data = html_data;
-        edata_size = nl;
-    }
-
-    // Add version checking to each .js file served.
-    // Add to end of file so line numbers printed in javascript errors are not effected.
-    char* ver = NULL;
-    int ver_size = 0;
-    bool isJS = (suffix && strcmp(suffix, ".js") == 0);
-    if (!isAJAX && isJS) {
-        asprintf(&ver, "  ;;\nkiwi_check_js_version.push({ VERSION_MAJ:%d, VERSION_MIN:%d, file:'%s' });\n", version_maj, version_min, uri);
-        if (MTR) real_printf("-> ver ASPR %p %d<%s>\n", ver, strlen(ver), ver);
-        ver_size = strlen(ver);
-    }
+    bool dirty = false;
+    if (!isAJAX && suffix && strcmp(suffix, ".html") == 0 && !rendered_html &&
+        html_has_params(edata_data, edata_size))
+        return WEB_FALSE;
 
     // Tell web server the file size and modify time so it can make a decision about caching.
     // Modify time _was_ conservative: server start time as .js files have version info appended.
@@ -1233,13 +1394,13 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
     // NB: Will see cases of etag_match=N but not_mod_since=Y because of %[] substitution.
     // The size in the etag is different due to the substitution, but the underlying file mtime hasn't changed.
 
-    mc->cache_info.st.st_size = edata_size + ver_size;
+    mc->cache_info.st.st_size = edata_size;
     if (!isAJAX) assert(mtime != 0);
     mc->cache_info.st.st_mtime = mtime;
 
-    const char* response_mime = mg_get_mime_type(isAJAX ? mc->uri : uri, "text/plain");
-    if (!(isAJAX && evt == MG_CACHE_INFO)) { // don't print for isAJAX + MG_CACHE_INFO nop case
-        web_printf_all("%-16s %s:%05d size=%6d dirty=%d mtime=[%s] %s %s %s%s\n", (evt == MG_CACHE_INFO) ? "MG_CACHE_INFO" : "MG_REQUEST",
+    const char* response_mime = web_get_mime_type(isAJAX ? mc->uri : uri, "text/plain");
+    if (!(isAJAX && evt == WEB_CACHE_INFO)) { // don't print for isAJAX + WEB_CACHE_INFO nop case
+        web_printf_all("%-16s %s:%05d size=%6d dirty=%d mtime=[%s] %s %s %s%s\n", (evt == WEB_CACHE_INFO) ? "WEB_CACHE_INFO" : "WEB_REQUEST",
                        ip_forwarded, mc->remote_port,
                        mc->cache_info.st.st_size, dirty, var_ctime_r(&mtime, ctimebuf), isAJAX ? mc->uri : uri, response_mime,
                        (mc->query_string != NULL) ? "qs:" : "", (mc->query_string != NULL) ? mc->query_string : "");
@@ -1248,24 +1409,24 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
     bool isImage = (suffix && (strcmp(suffix, ".png") == 0 || strcmp(suffix, ".jpg") == 0 || strcmp(suffix, ".jpeg") == 0 ||
                                strcmp(suffix, ".gif") == 0 || strcmp(suffix, ".webp") == 0 || strcmp(suffix, ".ico") == 0));
     bool is_compressible = web_response_is_compressible(response_mime, suffix, isAJAX);
-    int rtn = MG_TRUE;
-    if (evt == MG_CACHE_INFO) {
+    int rtn = WEB_TRUE;
+    if (evt == WEB_CACHE_INFO) {
         if (dirty || isAJAX || web_nocache || !webserver_caching) {
-            // web_printf_all("%-16s NO CACHE %s\n", "MG_CACHE_INFO", isAJAX? mc->uri : uri);
-            web_printf_all("%-16s NO CACHE %s%s%s\n", "MG_CACHE_INFO",
+            // web_printf_all("%-16s NO CACHE %s\n", "WEB_CACHE_INFO", isAJAX? mc->uri : uri);
+            web_printf_all("%-16s NO CACHE %s%s%s\n", "WEB_CACHE_INFO",
                            dirty ? "dirty-%[] " : "", isAJAX ? "AJAX " : "", isAJAX ? mc->uri : uri);
-            rtn = MG_FALSE; // returning false here will prevent any 304 decision based on the mtime set above
+            rtn = WEB_FALSE; // returning false here will prevent any 304 decision based on the mtime set above
         }
     }
     else {
-        // evt == MG_REQUEST
+        // evt == WEB_REQUEST
         const char* hdr_type;
         const char* response_data = kstr_sp((char*)edata_data);
         char* gzip_data = NULL;
         size_t response_size = edata_size;
         bool response_is_gzip = is_gzip && is_compressible;
-        if (!response_is_gzip && is_compressible && web_client_accepts_gzip(mg_get_header(mc, "Accept-Encoding"))) {
-            if (web_gzip_payload(response_data, edata_size, ver, ver_size, &gzip_data, &response_size)) {
+        if (!response_is_gzip && is_compressible && web_client_accepts_gzip(web_get_header(mc, "Accept-Encoding"))) {
+            if (web_gzip_payload(response_data, edata_size, "", 0, &gzip_data, &response_size)) {
                 response_is_gzip = true;
             }
             else {
@@ -1276,7 +1437,7 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
         // NB: prevent AJAX responses from getting cached by not sending standard headers which include etag etc!
         if (isAJAX) {
             // printf("AJAX: %s %s\n", mc->uri, uri);
-            mg_send_header(mc, "Content-Type", "text/plain");
+            web_send_header(mc, "Content-Type", "text/plain");
 
             // needed by, e.g., auto-discovery port scanner
             // SECURITY FIXME: can we detect a special request header in the pre-flight and return this selectively?
@@ -1284,25 +1445,25 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
             // An <iframe sandbox="allow-same-origin"> is not sufficient for subsequent
             // non-same-origin XHRs because the
             // "Access-Control-Allow-Origin: *" must be specified in the pre-flight.
-            mg_send_header(mc, "Access-Control-Allow-Origin", "*");
+            web_send_header(mc, "Access-Control-Allow-Origin", "*");
             hdr_type = "AJAX";
         }
         else if (web_nocache || !webserver_caching) {
-            mg_send_header(mc, "Content-Type", mg_get_mime_type(uri, "text/plain"));
+            web_send_header(mc, "Content-Type", web_get_mime_type(uri, "text/plain"));
             hdr_type = "NO-CACHE";
         }
         else {
-            mg_send_standard_headers(mc, uri, &mc->cache_info.st, "OK", NULL, NULL);
+            web_send_standard_headers(mc, uri, &mc->cache_info.st, "OK", NULL, NULL);
             // Cache image files for a fixed amount of time to keep, e.g.,
             // GPS az/el img from flashing on periodic re-render with Safari.
-            // mg_send_header(mc, "Cache-Control", "max-age=0");
-            // mg_send_header(mc, "Cache-Control", isImage? "max-age=31536000":"max-age=0");
-            mg_send_header(mc, "Cache-Control", isImage ? "max-age=31536000" : "max-age=0, must-revalidate");
+            // web_send_header(mc, "Cache-Control", "max-age=0");
+            // web_send_header(mc, "Cache-Control", isImage? "max-age=31536000":"max-age=0");
+            web_send_header(mc, "Cache-Control", isImage ? "max-age=31536000" : "max-age=0, must-revalidate");
             hdr_type = isImage ? "CACHE-IMAGE" : "CACHE-REVAL";
         }
 
-        if (!is_gzip && is_compressible) mg_send_header(mc, "Vary", "Accept-Encoding");
-        if (response_is_gzip) mg_send_header(mc, "Content-Encoding", "gzip");
+        if (!is_gzip && is_compressible) web_send_header(mc, "Vary", "Accept-Encoding");
+        if (response_is_gzip) web_send_header(mc, "Content-Encoding", "gzip");
 
         web_printf_all("%-16s %11s %s%s\n", "sending", hdr_type, is_min ? "MIN " : "", response_is_gzip ? "GZIP" : "");
 
@@ -1310,7 +1471,7 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
                         is_file ? "FILE" : "", is_min ? "MIN" : "", response_is_gzip ? "GZIP" : "",
                         mc->cache_info.if_none_match ? 'T' : 'F', mc->cache_info.etag_match ? 'T' : 'F',
                         mc->cache_info.if_mod_since ? 'T' : 'F', mc->cache_info.not_mod_since ? 'T' : 'F',
-                        mc->local_port, mc->is_ssl ? "(SSL)" : "");
+                       mc->local_port);
         if (web_caching_debug & WEB_CACHING_DEBUG_SENT) {
             if (mc->cache_info.if_none_match && !mc->cache_info.etag_match)
                 web_printf_sent("%s %s ", mc->cache_info.etag_server, mc->cache_info.etag_client);
@@ -1321,40 +1482,32 @@ int web_request(struct mg_connection* mc, enum mg_event evt) {
             }
         }
         web_printf_sent("%15s %s\n", ip_forwarded, isAJAX ? mc->uri : uri);
-        if (!isAJAX) web_has_served(MG_REQUEST, ip_unforwarded, ip_forwarded, mc->uri);
+        if (!isAJAX) web_has_served(WEB_REQUEST, ip_unforwarded, ip_forwarded, mc->uri);
 
-        mg_send_header(mc, "Server", web_server_hdr);
+        web_send_header(mc, "Server", web_server_hdr);
 
-        evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", "mg_send_data..");
-        mg_send_data(mc, gzip_data ? gzip_data : response_data, response_size);
-        evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", "..mg_send_data");
-
-        if (ver != NULL && gzip_data == NULL) {
-            mg_send_data(mc, ver, ver_size);
-        }
+        evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", "web_send_data..");
+        web_send_data(mc, gzip_data ? gzip_data : response_data, response_size);
+        evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", "..web_send_data");
 
         if (gzip_data != NULL) kiwi_ifree(gzip_data, "web_gzip");
 
         /*
             if (isIndex) {
-                const char *ua = mg_get_header(mc, "User-Agent");
+                const char *ua = web_get_header(mc, "User-Agent");
                 printf("UA <%s>\n", ua);
             }
         */
     }
 
-    if (ver != NULL) {
-        if (MTR) real_printf("-> ver FREE %p %d<%s>\n", ver, strlen(ver), ver);
-        kiwi_asfree(ver);
-    }
-    if (free_html_data) kiwi_ifree((void*)html_data, "html_data");
+    if (free_edata_data) kiwi_ifree((void*)edata_data, "rendered_html");
     if (free_ajax_data) kstr_free((char*)ajax_data);
     if (free_uri) {
         if (MTR) real_printf("-> uri-bottom FREE %p %d<%s>\n", uri, strlen(uri), uri);
         kiwi_asfree(uri);
     }
 
-    if (evt != MG_CACHE_INFO) http_bytes += edata_size;
+    if (evt != WEB_CACHE_INFO) http_bytes += edata_size;
     evWS(EC_EVENT, EV_WS, 0, "WEB_SERVER", evprintf("edata_size %d", edata_size));
     return rtn;
 }

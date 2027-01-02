@@ -1,0 +1,35 @@
+#!/sbin/openrc-run
+
+name="web888-nginx"
+description="nginx HTTP and WebSocket front end"
+supervisor="supervise-daemon"
+pidfile="/tmp/kiwi.data/nginx/nginx.pid"
+command="/usr/sbin/nginx"
+command_args="-c /tmp/kiwi.data/nginx/web888.conf"
+retry="TERM/3/TERM/5"
+respawn_max=0
+
+depend() {
+    after sdrd
+    use net
+}
+
+start_pre() {
+    checkpath -d -m 0755 /tmp/kiwi.data /tmp/kiwi.data/nginx /tmp/kiwi.data/webroot
+
+    handoff=/tmp/kiwi.data/web888-proxy
+    if [ ! -r "$handoff" ]; then
+        eerror "receiver backend handoff is missing: $handoff"
+        return 1
+    fi
+
+    port=$(sed -n 's/^port=//p' "$handoff")
+    backend=$(sed -n 's/^backend=//p' "$handoff")
+    case $port in ''|*[!0-9]*) eerror "invalid public port in $handoff"; return 1 ;; esac
+    case $backend in ''|*[!0-9]*) eerror "invalid backend port in $handoff"; return 1 ;; esac
+
+    /usr/share/web888-nginx/render-conf.sh \
+        /tmp/kiwi.data/nginx/web888.conf "$port" "$backend" \
+        /usr/share/web888 /tmp/kiwi.data/webroot /tmp/kiwi.data/nginx || return 1
+    /usr/sbin/nginx -t -c /tmp/kiwi.data/nginx/web888.conf
+}

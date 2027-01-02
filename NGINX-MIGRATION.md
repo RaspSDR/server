@@ -12,17 +12,29 @@ authorization or making the offline apk boot install unresolved.
 - Keep runtime configuration, credentials, and samples out of the package.
 - Verify the generated tree and package paths with `tests/test_package_paths.js`.
 
-This phase leaves Mongoose and the current HTTP listener unchanged.
+The package phase is complete. Mongoose and its HTTP listener have been removed;
+the receiver backend is the small `web/transport` implementation.
 
 ## Phase 2: remove dynamic HTML responses
 
-- Render the index, admin, and manufacturing HTML from their templates when the
-  server starts and after relevant configuration changes.
+- Render every embedded HTML template when the server starts and after
+  relevant configuration changes.
 - Write rendered files atomically to a runtime web-root directory.
-- Move JavaScript version registration out of response rewriting, or generate a
-  static version manifest.
+- Generate the JavaScript version manifest from the embedded asset table instead
+  of appending version registrations to each JavaScript response.
 - Proxy only the remaining dynamic endpoints until nginx can serve their static
   equivalents.
+
+Implemented in this phase:
+
+- `WEB_ROOT_DIR` names the packaged template tree and `RENDERED_WEBROOT` names
+  the writable rendered tree.
+- Rendered HTML is preferred by the existing listener. Request-time `%[...]`
+  substitution is no longer performed; an unresolved template returns 404
+  instead of exposing template placeholders. HTML without parameters remains a
+  static file.
+- The index and admin templates contain a `JS_VERSION` placeholder filled
+  during `reload_index_params()`.
 
 ## Phase 3: nginx front end and authorization
 
@@ -37,18 +49,28 @@ This phase leaves Mongoose and the current HTTP listener unchanged.
 - Add an apkovl OpenRC service and configuration, offline apk dependencies, and
   update-path support before enabling nginx.
 
-## Phase 4: replace the WebSocket backend
+The `packaging/nginx/web888.conf` template is installed by the apk and rendered
+by the `web888-nginx` OpenRC service. The backend `/_web888_auth` endpoint
+returns 204 for an allowed client and the existing blacklist path returns 403.
+It does not replace WebSocket-frame or AJAX authkey authorization; those checks
+remain in the receiver backend after the upgrade.
 
-- Evaluate IXWebSocket first: it is a C++ HTTP/WebSocket server with binary send,
-  buffered-amount reporting, URI/header callbacks, and client address callbacks,
-  and it does not require Boost.
-- Keep libwebsockets as the C/event-loop alternative and wslay as a framing-only
-  option. WebSocket++ is less attractive here because of its Boost dependency.
-- Introduce a small connection adapter for the receiver's existing routing,
-  authentication, buffering, and close handling; do not rewrite DSP code as part
-  of the protocol migration.
-- Pin and audit the chosen library version for ARMv7 Alpine/musl before removing
-  Mongoose sources or link flags.
+Forwarded client addresses are accepted only from loopback peers, must be
+numeric IP addresses, and are overwritten by nginx with `$remote_addr`. The
+local-only AJAX and admin-IP checks use that validated effective client address
+instead of treating the proxy's loopback peer as the browser's address only when
+nginx also supplies `X-Web888-Proxy: nginx`; other proxy behavior remains
+unchanged.
+
+## Backend and TLS status
+
+- The backend listens on loopback in production (`8074` by default), while
+  nginx listens on the configured public port (`8073` by default).
+- The native harness keeps a direct listener for its browser tests; set
+  `WEBSDR_BACKEND_PORT` and run the rendered nginx configuration to test the
+  proxied path.
+- TLS is deliberately disabled in this change. SSL certificates and listeners
+  can be added to nginx later without restoring Mongoose or backend SSL code.
 
 ## Validation gates
 

@@ -64,6 +64,17 @@ assert(packaged.length >= 6, 'the packager installs too few files: ' + packaged.
 
 const dests = new Set(packaged.map(e => e.dest));
 
+for (const dest of [ 'usr/share/web888-nginx/web888.conf', 'usr/share/web888-nginx/render-conf.sh' ])
+    assert(dests.has(dest), 'the package does not install ' + dest);
+assert(/^\s*nginx"?$/m.test(packager), 'the package does not declare its nginx dependency');
+
+const nginx_service = read('packaging/apkovl/etc/init.d/web888-nginx');
+const nginx_conf = read('packaging/nginx/web888.conf');
+assert(/command="\/usr\/sbin\/nginx"/.test(nginx_service), 'the nginx service has no nginx command');
+assert(/auth_request \/_web888_auth;/.test(nginx_conf), 'nginx does not gate requests with auth_request');
+assert(/proxy_set_header X-Web888-Proxy nginx;/.test(nginx_conf), 'nginx does not mark trusted proxy requests');
+assert(!/\b(ssl|https)\b/i.test(nginx_conf), 'the initial nginx configuration must remain HTTP-only');
+
 // the destination the packager writes is the path the server compiles
 for (const e of packaged) {
     if (!e.dest.startsWith('usr/bin/'))
@@ -164,7 +175,7 @@ assert(embedded, 'CMakeLists.txt has no KIWI_APKOVL_SERVICE_FILES list to embed 
 const embedded_files = [ ...embedded[1].matchAll(/"\$\{UPSTREAM_DIR\}\/([^"]*)"/g) ].map(m => m[1]);
 assert.deepStrictEqual(embedded_files,
     [ 'packaging/apkovl/etc/init.d/web888-install', 'packaging/apkovl/etc/init.d/sdrd',
-      'packaging/apkovl/etc/init.d/gps-link' ],
+      'packaging/apkovl/etc/init.d/gps-link', 'packaging/apkovl/etc/init.d/web888-nginx' ],
     'the services compiled into the server are not the ones packaging/apkovl ships');
 
 for (const file of embedded_files)

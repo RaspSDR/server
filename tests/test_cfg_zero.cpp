@@ -65,12 +65,6 @@ off_t kiwi_file_size(const char* fn) { return -1; }
 int bits_required(u4_t v) { return 0; }
 char* toUnits(int num, int instance) { return (char*) ""; }
 
-extern "C" {
-size_t mg_url_encode(const char* src, size_t s_len, char* dst, size_t dst_len) { return 0; }
-int mg_url_decode(const char* src, size_t src_len, char* dst, size_t dst_len, int is_form_url_encoded) { return 0; }
-void mg_bin2str(char* to, const unsigned char* p, size_t len) { }
-}
-
 void sha256_init(SHA256_CTX* ctx) { }
 void sha256_update(SHA256_CTX* ctx, const BYTE data[], size_t len) { }
 void sha256_final(SHA256_CTX* ctx, BYTE hash[]) { }

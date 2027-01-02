@@ -24,7 +24,7 @@ Boston, MA  02110-1301, USA.
 #include "misc.h"
 #include "str.h"
 #include "sha256.h"
-#include "mongoose.h"
+#include "web/transport.h"
 
 #include <stdio.h>
 #include <unistd.h>
@@ -540,7 +540,7 @@ char* kiwi_str_escape_HTML(char* str, int* printable, int* UTF) {
     return sn;
 }
 
-// unlike mg_url_encode, never encodes any chars between [' ', '~']
+// unlike web_url_encode, never encodes any chars between [' ', '~']
 static void kiwi_fewer_encode(const char* src, char* dst, size_t dst_len) {
     static const char* hex = "0123456789abcdef";
     const char* end = dst + dst_len - 1;
@@ -577,7 +577,7 @@ char* kiwi_str_encode(char* src, const char* from, int flags) {
     if (flags & FEWER_ENCODED)
         kiwi_fewer_encode(src, dst, dlen);
     else
-        mg_url_encode(src, slen, dst, dlen);
+        web_url_encode(src, slen, dst, dlen);
     return dst; // NB: caller must kiwi_ifree(dst)
 }
 
@@ -607,7 +607,7 @@ char* kiwi_str_encode_static(const char* src, int flags) {
     if (flags & FEWER_ENCODED)
         kiwi_fewer_encode(src, dst_static[0], N_DST_STATIC_BUF);
     else
-        mg_url_encode(src, slen, dst_static[0], N_DST_STATIC_BUF);
+        web_url_encode(src, slen, dst_static[0], N_DST_STATIC_BUF);
     return dst_static[0];
 }
 
@@ -616,8 +616,8 @@ char* kiwi_str_decode_inplace(char* src) {
     int slen = strlen(src);
     char* dst = src;
     // dst = src is okay because length dst always <= src since we are decoding
-    // yes, mg_url_decode() dst length includes SPACE_FOR_NULL
-    mg_url_decode(src, slen, dst, slen + SPACE_FOR_NULL, 0);
+    // yes, web_url_decode() dst length includes SPACE_FOR_NULL
+    web_url_decode(src, slen, dst, slen + SPACE_FOR_NULL, 0);
     return dst;
 }
 
@@ -625,8 +625,8 @@ char* kiwi_str_decode_inplace(char* src) {
 char* kiwi_str_decode_static(char* src, int which) {
     if (src == NULL) return NULL;
     check(which < N_DST_STATIC);
-    // yes, mg_url_decode() dst length includes SPACE_FOR_NULL
-    mg_url_decode(src, strlen(src), dst_static[which], N_DST_STATIC_BUF, 0);
+    // yes, web_url_decode() dst length includes SPACE_FOR_NULL
+    web_url_decode(src, strlen(src), dst_static[which], N_DST_STATIC_BUF, 0);
     return dst_static[which];
 }
 
@@ -778,10 +778,10 @@ static u1_t decode_table[128] = {
     2,
 };
 
-// Like mg_url_decode(), but only decodes chars not likely to cause trouble.
+// Like web_url_decode(), but only decodes chars not likely to cause trouble.
 // Used to enhance readability of the kiwi.config/{admin,kiwi,dx}.json files.
 //
-// This is typically called on a fully-encoded string (via encodeURIComponent() or mg_url_encode())
+// This is typically called on a fully-encoded string (via encodeURIComponent() or web_url_encode())
 // before it is saved in one of the .json files.
 static void kiwi_url_decode_selective(const char* src, int src_len, char* dst,
                                       int dst_len, int flags = 0) {
@@ -919,7 +919,7 @@ char* kiwi_strncat(char* dst, const char* src, size_t n) {
     return rv;
 }
 
-// From Mongoose mg_vsnprintf()
+// From the former Mongoose mg_vsnprintf()
 // Like snprintf(), but never returns negative value, or a value
 // that is larger than the supplied buffer.
 //
@@ -964,7 +964,7 @@ bool kiwi_sha256_strcmp(char* str, const char* key) {
     bzero(&ctx, sizeof(ctx));
 
     char str_s[SHA256_BLOCK_SIZE * 2 + SPACE_FOR_NULL];
-    mg_bin2str(str_s, str_bin, SHA256_BLOCK_SIZE);
+    web_bin2str(str_s, str_bin, SHA256_BLOCK_SIZE);
     bzero(str_bin, sizeof(str_bin));
 
     int r = strcmp(str_s, key);

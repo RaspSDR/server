@@ -56,7 +56,7 @@ typedef enum { WS_MODE_ALLOC,
 #define WS_FL_IS_AUTORUN      0x02 // is an autorun
 #define WS_FL_INITIAL         0x04 // initial start (not victim restart)
 #define WS_FL_NO_LOG          0x08 // don't log arrived/leaving msgs
-conn_t* rx_server_websocket(websocket_mode_e mode, struct mg_connection* mc, u4_t ws_flags = 0);
+conn_t* rx_server_websocket(websocket_mode_e mode, struct web_connection* mc, u4_t ws_flags = 0);
 
 typedef enum { RX_CHAN_ENABLE,
                RX_CHAN_DISABLE,

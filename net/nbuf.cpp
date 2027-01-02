@@ -77,7 +77,7 @@ void nbuf_init() {
 void nbuf_stat() {
 }
 
-void ndesc_init(ndesc_t* nd, struct mg_connection* mc) {
+void ndesc_init(ndesc_t* nd, struct web_connection* mc) {
     memset(nd, 0, sizeof(ndesc_t));
 #ifdef NBUF_DEBUG
     nd->magic_b = NDESC_MAGIC_B;

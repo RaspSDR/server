@@ -55,18 +55,19 @@ Boston, MA  02110-1301, USA.
 
 // process non-websocket connections
 // check_ip_blacklist() done by caller
-char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
+char* rx_server_ajax(struct web_connection* mc, char* ip_forwarded) {
     int i, j, n = 0;
     char *sb, *sb2, *sb3;
     rx_stream_t* st;
     char* uri = (char*)mc->uri;
     char* ip_unforwarded = ip_remote(mc);
+    char* ip_client = ip_forwarded;
     // isLocal_ip() covers the private networks only and reports loopback
     // separately; the receiver connections in rx_server.cpp and the ip
     // blacklist treat loopback as local, and these endpoints have to as well
     // or an upload from the receiver itself is rejected
     bool is_loopback;
-    bool isLocalIP = isLocal_ip(ip_unforwarded, &is_loopback) || is_loopback;
+    bool isLocalIP = isLocal_ip(ip_client, &is_loopback) || is_loopback;
 
     if (*uri == '/') uri++;
     int sl = strlen(uri);
@@ -109,7 +110,7 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
     // Using AJAX to upload a file to the server is required because browser javascript doesn't have access to the
     // filesystem of the client. But a FormData() object passed to kiwi_ajax_send() can specify a file.
     case AJAX_PHOTO: {
-        // mg_parse_multipart() checks the size of these, and returns before
+        // web_parse_multipart() checks the size of these, and returns before
         // initializing them for a body that isn't multipart at all (both
         // handlers print them unconditionally)
         char vname[64] = "", fname[64] = "";
@@ -133,9 +134,9 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
         }
 
         if (rc == 0) {
-            // NB: mg_parse_multipart() returns 0 and leaves data/data_len alone when the
+            // NB: web_parse_multipart() returns 0 and leaves data/data_len alone when the
             // body is not multipart at all
-            if (mg_parse_multipart(mc->content, mc->content_len,
+            if (web_parse_multipart(mc->content, mc->content_len,
                                    vname, sizeof(vname), fname, sizeof(fname), &data, &data_len) == 0) {
                 rc = 3;
             }
@@ -179,7 +180,7 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
     // Using AJAX to upload a file to the server is required because browser javascript doesn't have access to the
     // filesystem of the client. But a FormData() object passed to kiwi_ajax_send() can specify a file.
     case AJAX_DX: {
-        // mg_parse_multipart() checks the size of these, and returns before
+        // web_parse_multipart() checks the size of these, and returns before
         // initializing them for a body that isn't multipart at all (both
         // handlers print them unconditionally)
         char vname[64] = "", fname[64] = "";
@@ -211,7 +212,7 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
 
         // NB: a non-multipart body returns 0 and leaves data/data_len NULL/0, which the
         // CSV handling below would then use as a buffer
-        if (mg_parse_multipart(mc->content, mc->content_len,
+        if (web_parse_multipart(mc->content, mc->content_len,
                                vname, sizeof(vname), fname, sizeof(fname), &data, &data_len) == 0) {
             rc = 3;
             goto fail;

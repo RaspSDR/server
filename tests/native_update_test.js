@@ -59,7 +59,7 @@ function catalog() {
 // is what keeps that equality from being an accident, and the reason none of them
 // is package content is recorded there and in the files themselves.
 const apkovl_services = [
-    'web888-install', 'sdrd', 'gps-link'
+    'web888-install', 'sdrd', 'gps-link', 'web888-nginx'
 ].map(name => ({
     name,
     path: 'etc/init.d/' + name,
@@ -103,9 +103,7 @@ async function waitFor(predicate, label) {
     throw new Error(`timed out ${label}\n${output}`);
 }
 
-// the server binds the wildcard on both families, so the port has to be free
-// there too: a port held only on another interface is taken by the time the
-// server gets it
+// the server binds loopback, so the port has to be free there too
 async function unusedPort() {
     const probe = net.createServer();
     await new Promise((resolve, reject) => {
